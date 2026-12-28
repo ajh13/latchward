@@ -1,0 +1,146 @@
+"""Executable design examples only. No OAuth, Cedar, WebAuthn or provider code."""
+
+from copy import deepcopy
+from hashlib import sha256
+import json
+from pathlib import Path
+import sqlite3
+import unittest
+
+INTENT = json.loads(Path(__file__).with_name("intent.json").read_text(encoding="utf-8"))
+EXPECTED = "0000fa0b623847dc8132ccc456707538a27dd9e90623c32c822b0404a997053c"
+
+
+def digest(record):
+    # This fixture uses ASCII strings and small integers. This is NOT a JCS codec.
+    encoded = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return sha256(encoded.encode("ascii")).hexdigest()
+
+
+def route(tier, lane, *, eligible, named=False, standing=False, errors=False):
+    """Pre-approval outcome after task, device and policy checks."""
+    if not eligible or errors or tier not in ("internal", "external"):
+        return "deny"
+    if lane == "green":
+        return "allow"
+    if lane == "yellow":
+        if tier == "external":
+            return "prompt" if named else "deny"
+        return "allow" if standing else "prompt"
+    if lane == "red" and tier == "internal":
+        return "step-up"
+    return "deny"
+
+
+class PolicyExamples(unittest.TestCase):
+    def test_external_ceiling(self):
+        for standing in (True, False):
+            for named in (True, False):
+                for lane, expected in (
+                    ("green", "allow"),
+                    ("yellow", "prompt" if named else "deny"),
+                    ("red", "deny"),
+                    ("other", "deny"),
+                ):
+                    with self.subTest(standing=standing, named=named, lane=lane):
+                        self.assertEqual(route("external", lane, eligible=True,
+                                               named=named, standing=standing), expected)
+
+    def test_no_approval_overrides_ineligibility_or_errors(self):
+        for tier in ("internal", "external"):
+            for lane in ("green", "yellow", "red"):
+                self.assertEqual(route(tier, lane, eligible=False, named=True), "deny")
+                self.assertEqual(route(tier, lane, eligible=True, errors=True), "deny")
+        self.assertEqual(route("unknown", "green", eligible=True), "deny")
+
+    def test_internal_rules(self):
+        self.assertEqual(route("internal", "yellow", eligible=True), "prompt")
+        self.assertEqual(route("internal", "yellow", eligible=True, standing=True), "allow")
+        self.assertEqual(route("internal", "red", eligible=True, standing=True), "step-up")
+
+    def test_fixture_digest_and_object_order(self):
+        self.assertEqual(digest(INTENT), EXPECTED)
+        self.assertEqual(digest(dict(reversed(list(INTENT.items())))), EXPECTED)
+
+
+def admit(db, intent, now=1799999900):
+    """One pre-approved, eligible yellow intent. Model local admission only."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        paused, epoch, policy = db.execute("SELECT * FROM control").fetchone()
+        if paused or epoch != intent["epoch"] or policy != intent["policy"]:
+            return False
+        if now >= intent["expires"]:
+            return False
+        consumption = db.execute(
+            "UPDATE grants SET used=1 WHERE hash=? AND used=0", (digest(intent),)
+        )
+        if consumption.rowcount != 1:
+            return False
+        db.execute("INSERT INTO audit VALUES (?)", (digest(intent),))
+        return True
+
+
+def stop(db):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("UPDATE control SET paused=1, epoch=epoch+1")
+
+
+class AdmissionExamples(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:", isolation_level="DEFERRED")
+        self.addCleanup(self.db.close)
+        self.db.executescript("""
+            CREATE TABLE control(paused INTEGER, epoch INTEGER, policy TEXT);
+            INSERT INTO control VALUES(0, 7, 'revision-7');
+            CREATE TABLE grants(hash TEXT PRIMARY KEY, used INTEGER);
+            CREATE TABLE audit(hash TEXT);
+        """)
+        with self.db:
+            self.db.execute("INSERT INTO grants VALUES (?, 0)", (EXPECTED,))
+
+    def test_target_or_arguments_changed(self):
+        for section, field, value in (
+            ("target", "vm", "105"),
+            ("target", "generation", "generation-b"),
+            ("arguments", "includeMemory", True),
+        ):
+            changed = deepcopy(INTENT)
+            changed[section][field] = value
+            self.assertFalse(admit(self.db, changed))
+        for field in ("agent", "task", "sender", "nonce", "manifest", "idempotencyKey"):
+            self.assertFalse(admit(self.db, {**INTENT, field: "different"}))
+        self.assertTrue(admit(self.db, INTENT))
+
+    def test_expiry_and_policy_change(self):
+        self.assertFalse(admit(self.db, INTENT, now=INTENT["expires"]))
+        with self.db:
+            self.db.execute("UPDATE control SET policy='revision-8'")
+        self.assertFalse(admit(self.db, INTENT))
+
+    def test_grant_cannot_be_replayed(self):
+        self.assertTrue(admit(self.db, INTENT))
+        self.assertFalse(admit(self.db, INTENT))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM audit").fetchone(), (1,))
+
+    def test_stop_before_admission_then_resume(self):
+        stop(self.db)
+        self.assertFalse(admit(self.db, INTENT))
+        with self.db:
+            self.db.execute("UPDATE control SET paused=0")
+        self.assertFalse(admit(self.db, INTENT))
+
+    def test_stop_after_admission_preserves_dispatch_record(self):
+        self.assertTrue(admit(self.db, INTENT))
+        stop(self.db)
+        self.assertEqual(self.db.execute("SELECT hash FROM audit").fetchone(), (EXPECTED,))
+
+    def test_audit_failure_rolls_back_consumption(self):
+        self.db.execute("""
+            CREATE TRIGGER fail BEFORE INSERT ON audit
+            BEGIN SELECT RAISE(ABORT, 'unavailable'); END
+        """)
+        with self.assertRaises(sqlite3.IntegrityError):
+            admit(self.db, INTENT)
+        self.assertEqual(self.db.execute("SELECT used FROM grants").fetchone(), (0,))
