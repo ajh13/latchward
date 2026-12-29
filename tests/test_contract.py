@@ -8,7 +8,7 @@ import sqlite3
 import unittest
 
 INTENT = json.loads(Path(__file__).with_name("intent.json").read_text(encoding="utf-8"))
-EXPECTED = "0000fa0b623847dc8132ccc456707538a27dd9e90623c32c822b0404a997053c"
+EXPECTED = "88e3a878b939d3d0518d26053583573c2096c5dd1387d576fa378208059f17c4"
 
 
 def digest(record):
@@ -40,7 +40,7 @@ def standing_route(grant, request, tier="internal"):
         return "deny"
     if request.get("source") != (grant["id"], grant["revision"]):
         return "deny"
-    for field in ("owner", "agent", "provider", "vm", "generation", "action"):
+    for field in ("owner", "agent", "provider", "resource", "generation", "action"):
         if not grant.get(field) or grant[field] != request.get(field):
             return "deny"
     return route(tier, "yellow", eligible=True, named=True, standing=True)
@@ -49,10 +49,10 @@ def standing_route(grant, request, tier="internal"):
 class StandingGrantExamples(unittest.TestCase):
     def setUp(self):
         self.grant = dict(id="sg-1", revision=1, active=True, owner="operator-1",
-                          agent="worker-1", provider="cluster-1", vm="104",
-                          generation="a", action="proxmox.vm.snapshot")
-        self.request = dict(owner="operator-1", agent="worker-1", provider="cluster-1",
-                            vm="104", generation="a", action="proxmox.vm.snapshot")
+                          agent="worker-1", provider="account-1", resource="repo-7",
+                          generation="a", action="pull_request.create")
+        self.request = dict(owner="operator-1", agent="worker-1", provider="account-1",
+                            resource="repo-7", generation="a", action="pull_request.create")
 
     def test_successive_tasks_until_revoked(self):
         for task in ("morning", "evening"):
@@ -147,15 +147,17 @@ class AdmissionExamples(unittest.TestCase):
 
     def test_target_or_arguments_changed(self):
         for section, field, value in (
-            ("target", "vm", "105"),
+            ("target", "id", "repo-8"),
             ("target", "generation", "generation-b"),
-            ("arguments", "includeMemory", True),
+            ("arguments", "sourceCommit", "commit-2"),
         ):
             changed = deepcopy(INTENT)
             changed[section][field] = value
             self.assertFalse(admit(self.db, changed))
-        for field in ("agent", "task", "sender", "nonce", "manifest", "idempotencyKey"):
+        for field in ("agent", "task", "sender", "nonce", "manifest", "idempotencyKey",
+                      "connection", "route"):
             self.assertFalse(admit(self.db, {**INTENT, field: "different"}))
+        self.assertFalse(admit(self.db, {**INTENT, "connectionRevision": 3}))
         self.assertTrue(admit(self.db, INTENT))
 
     def test_expiry_and_policy_change(self):

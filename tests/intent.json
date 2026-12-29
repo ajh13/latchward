@@ -1,25 +1,27 @@
 {
   "format": "latchward.intent.v1",
-  "deployment": "lab-01",
+  "deployment": "demo-1",
   "owner": "operator-1",
-  "agent": "release-1",
+  "agent": "review-1",
   "client": "client-1",
   "actors": [
-    "release-1"
+    "review-1"
   ],
   "sender": "test-key-1",
   "task": "task-1",
-  "tool": "proxmox.vm.snapshot",
-  "manifest": "snapshot-v1",
-  "provider": "cluster-1",
+  "tool": "pull_request.create",
+  "manifest": "pr-v1",
+  "provider": "account-1",
   "target": {
-    "pool": "sandbox",
-    "vm": "104",
+    "kind": "repository",
+    "id": "repo-7",
     "generation": "generation-a"
   },
   "arguments": {
-    "name": "preflight",
-    "includeMemory": false
+    "base": "main",
+    "sourceCommit": "commit-1",
+    "title": "Update guide",
+    "body": "Reviewed change"
   },
   "obligations": [
     "notify"
@@ -29,5 +31,8 @@
   "epoch": 7,
   "expires": 1800000000,
   "nonce": "example-only",
-  "idempotencyKey": "snapshot-1"
+  "idempotencyKey": "pr-1",
+  "connection": "app-1",
+  "connectionRevision": 2,
+  "route": "native"
 }

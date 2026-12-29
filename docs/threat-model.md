@@ -12,10 +12,14 @@ Assume an attacker can control an agent's next request through tool output or pr
 | Policy → dispatch | Strict schema, deny on diagnostics, check obligations and recompute the digest | A broken forbid, changed policy, moved target or expired approval cannot dispatch. A malicious policy administrator remains trusted. |
 | Broker → provider | Narrow credentials, typed operations, constrained network, resource preconditions | A redirected request cannot send credentials elsewhere. A provider may accept work before communication fails. Record unknown and reconcile. |
 | Broker → audit | Durable event before dispatch, separate witness, restricted access and redaction | Detect a missing witnessed prefix. Post-checkpoint loss and a compromised signer limit guarantees. |
-| Vault or broker compromise | Segregate guests and credentials, restrict paths and egress, monitor provider logs independently | A compromised executor can exercise its own credentials. Isolate it, revoke at providers, rebuild from reviewed sources and rotate affected keys. |
-| Source → CI | Immutable action pins, read-only checkout, no secrets in PR jobs, review build changes | An untrusted fork must never run on the operator's lab runner or publish a release. |
+| Vault or broker compromise | Isolate services and credentials, restrict paths and egress, monitor provider logs independently | A compromised executor can exercise its own credentials. Isolate it, revoke at providers, rebuild from reviewed sources and rotate affected keys. |
+| Source → CI | Immutable action pins, read-only checkout, no secrets in PR jobs, review build changes | An untrusted fork must never run on a trusted internal runner or publish a release. |
+| Broker → upstream MCP | Pin reviewed definitions and credential destinations. Enforce resource and output scope independently. | A changed tool, cross-owner cursor or redirect must fail before data release. A server with unchanged metadata can still misbehave. |
+| Administrator → audit history | Separate append, investigation and retention rights. Replicate evidence independently and audit exports. | A compromised broker can omit events or lie about new work. Compare with provider and identity records. Mark gaps explicitly. |
 
 ## Recovery exercise
+
+Start with the [worked incident](audit.md#worked-incident).
 
 1. Simulate vault and audit failure independently with fakes. Verify new actions fail closed and the UI distinguishes unavailable from denied.
 2. Race STOP against admission in both orders. Record any provider job that may have started. Pause ingress and isolate egress externally if the broker is unavailable.

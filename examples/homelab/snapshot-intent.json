@@ -1,0 +1,36 @@
+{
+  "format": "latchward.intent.v1",
+  "deployment": "lab-01",
+  "owner": "operator-1",
+  "agent": "release-1",
+  "client": "client-1",
+  "actors": [
+    "release-1"
+  ],
+  "sender": "test-key-1",
+  "task": "task-1",
+  "tool": "proxmox.vm.snapshot",
+  "manifest": "snapshot-v1",
+  "provider": "cluster-1",
+  "target": {
+    "pool": "sandbox",
+    "vm": "104",
+    "generation": "generation-a"
+  },
+  "arguments": {
+    "name": "preflight",
+    "includeMemory": false
+  },
+  "obligations": [
+    "notify"
+  ],
+  "lane": "yellow",
+  "policy": "revision-7",
+  "epoch": 7,
+  "expires": 1800000000,
+  "nonce": "example-only",
+  "idempotencyKey": "snapshot-1",
+  "connection": "lab-operator",
+  "connectionRevision": 1,
+  "route": "native"
+}
