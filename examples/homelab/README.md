@@ -10,7 +10,7 @@ Use one operator, a dedicated broker guest, a separate gateway and a private app
 
 Start with a fake provider, then a read-only Proxmox inventory in an isolated pool. Grant one maintenance agent access to VM 104 until revoked. Verify that VM 105 and a replacement reusing 104 remain inaccessible. A numeric ID alone cannot establish identity. Disable the operation if the adapter cannot reliably detect replacement.
 
-Next test a yellow snapshot request from a named agent. Inspect the [sample resolved intent](snapshot-intent.json) for VM 104. Require a fresh passkey approval, pin the snapshot parameters and use a separate operator credential. Record the provider job reference and check completion against provider history. A timeout leaves the outcome unknown. Keep snapshot deletion and rollback unavailable. A snapshot on the same datastore cannot meet an independent backup requirement.
+Next test a snapshot request that requires operator approval. Inspect the [sample resolved intent](snapshot-intent.json) for VM 104. Require a fresh passkey approval, pin the snapshot parameters and use a separate operator credential. Record the provider job reference and check completion against provider history. A timeout leaves the outcome unknown. Keep snapshot deletion and rollback unavailable. A snapshot on the same datastore cannot meet an independent backup requirement.
 
 | Adapter | Initial scope | Tests and limits |
 | --- | --- | --- |

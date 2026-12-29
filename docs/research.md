@@ -11,8 +11,6 @@ Reviewed 28 December 2026. This is a primary-source review of protocol requireme
 | Does a Cedar permit suffice? | [Cedar security guidance](https://docs.cedarpolicy.com/other/security.html) explains default deny, forbid precedence and skipping a policy that errors. [Authorization results](https://docs.cedarpolicy.com/auth/authorization.html) include diagnostics. | Require a clean allow and deny on evaluation errors. A malformed forbid must never silently remove protection. |
 | Does proof of possession bind an approved action? | [RFC 9449 section 11](https://www.rfc-editor.org/rfc/rfc9449.html#section-11) leaves the request payload outside DPoP protection. [WebAuthn verification](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion) validates an assertion against server expectations. | The broker binds each challenge to one immutable request and decision. Trust in the browser display and TLS termination remains explicit. |
 
-The [identity comparison](../examples/homelab/README.md#identity-comparison) is specific to the first deployment.
-
 ## Protocol baseline
 
 The [July release](https://blog.modelcontextprotocol.io/posts/2026-07-28/) and [Streamable HTTP specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) replace protocol-level sessions with per-request metadata. The [transport overview](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports) makes the body authoritative. Reconcile routing headers with that body. Application state for pending actions belongs in durable broker records. Do not hold an HTTP stream open for human consent.
@@ -39,7 +37,7 @@ These sources establish useful integration points. They do not prove that every 
 
 ## Trust and operations
 
-The [homelab example](../examples/homelab/README.md) records the candidate trust and secret services and their source material. [Client examples](../examples/clients/README.md) cite the registration guides. Client support remains an experimental question.
+The [deployment examples](../examples/README.md) cover identity providers, credential storage and recovery. [Client examples](../examples/clients/README.md) cite the registration guides. Client support remains an experimental question.
 
 The [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) recommends linking events by interaction and excluding sensitive data. [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final) frames incident response across preparation, detection, response and recovery. The [audit design](audit.md) translates these into project-specific evidence, storage and failure rules. The proposed time limits are local choices.
 

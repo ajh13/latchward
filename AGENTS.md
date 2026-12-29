@@ -13,9 +13,9 @@ This is a design-stage repository. Start with [README](README.md), then read the
 ## Invariants
 
 - No reusable provider secrets in responses, logs, fixtures or the gateway. No arbitrary URL, shell or secret-read tool.
-- Deny on missing facts, Cedar errors or stale authority. Separate task eligibility from human approval. An external yellow action needs an individually named grant and a fresh assertion, even with a standing policy. External red stays denied.
+- Deny on missing facts, Cedar errors or stale authority. Separate task eligibility from human approval. External agents need individual permission and fresh passkey approval for each change, even with a standing grant. Always deny high-risk actions to external agents.
 - Bind approval to the resolved operation. Revalidate at dispatch. STOP blocks new admissions. Never automatically retry an uncertain write.
-- Ask for human review of changes to authorization, audit, secret handling, CI permissions or dependencies. Never point tests at a real homelab, account or vault.
+- Ask for human review of changes to authorization, audit, secret handling, CI permissions or dependencies. Never point tests at live infrastructure, accounts or credential stores.
 
 ## When implementation starts
 

@@ -23,7 +23,7 @@ Assign identifiers on the trusted side. Preserve untrusted caller IDs separately
 | Stage | Additional evidence |
 | --- | --- |
 | Connection and identity | Enrollment, client registration, verified subject and sender key references, device or workload, trust tier, issuer, authentication result, key rotation and revocation. Keep claimed and verified identity separate. |
-| Attempt and decision | Request and operation IDs, task and delegation lineage, action, account and resource references, generation, lane, grant revision, budget, STOP generation, policy bundle ID, matched rules, diagnostic codes and denied reason. Preserve reviewed policy and manifest versions for later comparison. |
+| Attempt and decision | Request and operation IDs, task and delegation lineage, action, account and resource references, generation, action category, grant revision, budget, STOP generation, policy bundle ID, matched rules, diagnostic codes and denied reason. Preserve reviewed policy and manifest versions for later comparison. |
 | Consent | Request digest reference, approval ID, approver, decision, time, verification level, expiry and one-time consumption. Distinguish standing, interactive and denied requests. |
 | Execution | Attempt ID, connection and credential version references, native or upstream route, reviewed tool fingerprint, provider request or job reference, allowed preconditions, timeout, retry classification and final reconciliation. |
 | Release | Recipient enrollment, destination class, resource references or protected manifest, projected field set, classification, record and byte counts, redaction profile and disposition. Record each bounded chunk for streamed results. |

@@ -2,7 +2,7 @@
 
 **Draft 0.2 · Proposed architecture** · [Decisions](decisions.md) · [Evidence](research.md) · [Threat model](threat-model.md)
 
-Latchward gives AI agents one place to request access to files, repositories, calendars, services and infrastructure. The operator chooses what each agent may do and can investigate an unexpected action from the same control plane. MCP is the first interface. All interfaces use the same authorization and audit path.
+Latchward manages AI agent access to files, repositories, calendars, services and infrastructure. Operators can set permissions and investigate unexpected actions in one place. MCP is the first interface. All interfaces use the same authorization and audit path.
 
 ## What happened and why?
 
@@ -51,7 +51,7 @@ state: active
 
 **Recurring work.** On each run the agent authenticates and requests a short-lived task. The broker can issue it automatically within the intersection of the live grant, current policy and requested scope. Bind the task to the grant ID and revision. Check that binding at issuance, on each request and again at dispatch. Expiring a task leaves the standing grant intact. Starting another task cannot reset grant-wide quotas. No persistent provider credential goes to the agent.
 
-**Approval.** Automatic access covers permitted green actions and explicitly authorized internal yellow actions. An operator can instead require review for each yellow action. A named external agent always needs a fresh approval for yellow. Policy can always demand stricter review. A standing grant never bypasses red safeguards or permits external red. A one-time approval cannot create a standing grant.
+**Approval.** You can let an internal agent repeat an approved change, such as adding a label to issues in one repository, or require review each time. External agents need individual permission and fresh approval for every change. Standing grants cannot bypass the [rules for high-risk actions](design.md#authorization-stages). Approving one request never creates a standing grant.
 
 **Revocation.** The operator can list grants by agent or resource, inspect actions and last use, and revoke a grant. Show any other permissions that still cover the same access. Serialize revocation with admission. Once revocation commits, block new tasks and further admissions relying on that grant, even for active tasks and pending or approved requests. Never silently substitute a different grant. Work admitted earlier may still finish and needs reconciliation. Editing scope advances the revision. Regranting after revocation requires a new ID. Neither change revives old tasks.
 
@@ -104,7 +104,7 @@ The agent may see `pending`, `running`, `succeeded`, `denied`, `expired`, `faile
 | Component | Owns | Must never do |
 | --- | --- | --- |
 | Gateway | Streamable HTTP, SDK translation, resource-server checks, rate limits, optional JSON mirror | Access provider credentials, reach provider control planes, authorize an effect on its own |
-| Broker | Enrollment records, task lineage, resolution, Cedar, grant verification, admission, execution and audit | Accept caller-supplied lane, identity, approval or credential selection as facts |
+| Broker | Enrollment records, task lineage, resolution, Cedar, grant verification, admission, execution and audit | Accept caller-supplied action category, identity, approval or credential selection as facts |
 | Approval service | Private browser origin and embedded UI, operator session, presentation | Turn notification access or ordinary login into consent |
 | Trusted backend | Typed resolver, bounded execution and result projection | Choose its own privileges or forward arbitrary provider data |
 | Operator | Policy review, enrollment, passkeys, STOP and recovery | Use an agent account as a recovery identity |
@@ -118,7 +118,7 @@ One Rust workspace uses Tokio, Axum and Tower. Keep `rmcp` within the inbound an
 | Proposed profile | Operational model | Assurance boundary |
 | --- | --- | --- |
 | Personal | Local app and dashboard, SQLite, OS-backed credentials, one operator | Use a separate service identity. A same-user demo cannot isolate secrets from arbitrary local commands. |
-| Self-hosted | Independent service identities, private approval origin, external secrets service and evidence store | The [homelab](../examples/homelab/README.md) is the first planned real-world deployment. |
+| Self-hosted | Independent service identities, private approval origin, external secrets service and evidence store | Isolate provider credentials from agents and keep an independent copy of audit evidence. |
 | Team | Central identity, scoped administrators, PostgreSQL and independent audit readers | Future work. Require tenant isolation, concurrency and recovery tests before shared use. |
 
 All profiles enforce the same authorization and evidence rules. Disable a capability if its prerequisites are missing. The [personal assistant](../examples/personal/README.md) illustrates a small deployment. The proposed team profile does not imply tested enterprise support.
@@ -135,7 +135,7 @@ The gateway and broker verifier form **one logical protected resource**. On the 
 - **Laptop and local model.** Bind human login to a registered device key where supported. Treat a model or image digest as inventory unless separately attested. Network policy limits reachability. It cannot prove which process issued a request.
 - **External client.** Require DPoP with access-token binding, key thumbprint, method, external URI, token hash, time window and replay checks. Require a fresh server nonce where configured. Reject bearer fallback. DPoP leaves request bodies outside the proof. A compromised TLS terminator can substitute an eligible request. Independent approval protects the operator-reviewed action but cannot recover agent intent. See [threat model](threat-model.md).
 - **Task.** Keep an opaque broker-side task record bound to the authenticated subject, client, key, operator, rights, constraints, budget, expiry, policy revision and STOP generation. Pass a non-secret task reference and idempotency key in namespaced request metadata. They convey no standalone authority. Verify actual client support before freezing the mapping. Prefer 15 minutes with a 60-minute ceiling, capped by parent and identity expiry. Identity lifetime is at most one hour.
-- **Delegation.** Children must narrow actions, resources, time, lane ceiling and shared ancestor budgets. Check all ancestors online. Register the child's key independently and keep the actor chain. A named external permission never transfers implicitly. Disable delegation until tests cover escalation, revocation and simultaneous children. An IdP exchange alone cannot enforce these constraints.
+- **Delegation.** Child tasks must narrow the allowed actions, resources, duration and shared budgets. They cannot relax approval requirements. Check all ancestors online. Register the child's key independently and keep the actor chain. A named external permission never transfers implicitly. Disable delegation until tests cover escalation, revocation and simultaneous children. An IdP exchange alone cannot enforce these constraints.
 
 Use an existing authorization server. If neither provider passes the [interoperability tests](plan.md), keep the affected client profile disabled. Do not silently drop sender constraints or implement a new OAuth server.
 
@@ -143,21 +143,23 @@ Use an existing authorization server. If neither provider passes the [interopera
 
 1. Parse strictly with a versioned tool schema. Derive owner, agent, task and device from verified records. Check STOP, expiry, policy generation, rate and coarse eligibility **before** resolving resources. For protected lookups, use only a bounded read identity and commit the audit event before access.
 2. Resolve immutable resource IDs, provider account, tenant, current generation or preconditions and effective defaults. Recheck membership and classification. If identity cannot be established, deny. A display name or path alone is insufficient.
-3. Evaluate a schema-validated Cedar policy over principal, action, resource and trusted context. Require an explicit allow with zero evaluation errors. Validate the complete policy bundle on load. Reject unknown facts. Lanes and obligations are application rules layered on Cedar's allow/deny decision. An explicit deny never becomes an approval prompt.
-4. Apply the stricter of the tool's minimum lane, resource rules and policy. Enforce obligations such as an independent backup, change window, result filters or dry run. If any obligation is unavailable, deny.
+3. Evaluate a schema-validated Cedar policy over principal, action, resource and trusted context. Require an explicit allow with zero evaluation errors. Validate the complete policy bundle on load. Reject unknown facts. The broker enforces approval requirements and other safeguards after Cedar permits the request. An explicit deny never becomes an approval prompt.
+4. Apply the strictest requirements from the tool definition, resource rules and policy. Enforce obligations such as an independent backup, change window, result filters or dry run. If any obligation is unavailable, deny.
 5. Obtain one-time approval when required. Repeat all mutable checks at admission, including resolution, policy, revocation, current trust and remaining budget.
 
-| Lane | Enrolled internal agent | External agent |
+The broker derives the action category from the operation and its effects. For example, reading a document can be routine while exporting an entire collection can be high risk. The default is to deny any action without explicit permission.
+
+| Action | Internal agent | External agent |
 | --- | --- | --- |
-| Green | Explicit bounded read or search grant | Same, with external data restrictions |
-| Yellow | Constrained standing grant or one-time operator approval for an eligible action | Only individually named agents with an explicit matching permission may request it. Fresh per-operation approval always required |
-| Red | Enabled tools only, fresh step-up, typed target confirmation and required safeguards | Always deny, including named clients |
+| Read or search, such as listing issues | Allow only the resources and fields covered by the grant | Apply the same limits and any restrictions on sharing data externally |
+| Make a change, such as posting a comment | Ask for approval each time unless a standing grant explicitly allows that change | Only an individually authorized agent can request it. Require fresh passkey approval every time |
+| Perform a high-risk action, such as deleting a repository | Only if enabled. Require fresh verification, typed confirmation of the target and all required safeguards | Always deny |
 
 No general write grant follows from a read. An operator cannot override an absent task right by approving a prompt. Destructive tools stay disabled until their individual safety gates pass.
 
 ## What the operator approves
 
-The broker constructs an immutable versioned record. A [synthetic example](../tests/intent.json) shows the fields. Include deployment and owner, actor chain, sender binding, task, tool definition revision, provider account, connection ID and revision, execution route, resolved targets and preconditions, effective arguments, obligations, lane, policy revision, STOP generation, expiry, random nonce and idempotency key. For a task derived from a standing grant, also bind its grant ID and revision into the digest.
+The broker constructs an immutable versioned record. A [synthetic example](../tests/intent.json) shows the fields. Include deployment and owner, actor chain, sender binding, task, tool definition revision, provider account, connection ID and revision, execution route, resolved targets and preconditions, effective arguments, obligations, action category, policy revision, STOP generation, expiry, random nonce and idempotency key. For a task derived from a standing grant, also bind its grant ID and revision into the digest.
 
 Reject duplicate keys before mapping, unknown fields, unsupported numbers and ambiguous strings. Apply typed defaults before hashing. Use [RFC 8785 JCS](https://www.rfc-editor.org/rfc/rfc8785.html) with SHA-256, versioned by the record format. Do not normalize opaque IDs. Avoid floats and encode large provider IDs as strings. Treat stored intents as sensitive. Expose a redacted summary in audit and restrict full detail to the operator.
 
@@ -165,7 +167,7 @@ An optional notification service sends an expiring locator with minimal metadata
 
 Issue a fresh random WebAuthn challenge and persist its one-use association with the intent digest, decision, operator, session and deadline. Verify server-side against the registered credential, RP ID, exact origin, challenge, signature, user presence and verification. Atomically spend the challenge and record the decision. A passkey authenticates a challenge. It provides no trusted display of the transaction. A compromised approval UI remains dangerous.
 
-Cap yellow approval at ten minutes and red at five, always within task expiry. Red requires fresh verification and typed target confirmation. Deny on timeout. Suppress duplicate notifications, rate-limit prompts, and cool down after denial. Changing the request, policy or resolved target requires a new intent. No blanket approvals.
+One-time approvals expire after at most ten minutes for changes and five minutes for high-risk actions. Neither can outlast the task. High-risk actions require fresh verification and typed confirmation of the target. Deny on timeout. Suppress duplicate notifications, rate-limit prompts, and cool down after denial. Changing the request, policy or resolved target requires a new intent. No blanket approvals.
 
 ## Dispatch, STOP and recovery
 

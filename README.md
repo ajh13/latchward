@@ -4,17 +4,16 @@ Latchward is an open-source access gateway for AI agents. Choose which resources
 
 **Design draft · No deployable gateway yet.** Start with the [system design](docs/design.md) and [audit and incident response guide](docs/audit.md).
 
-## Give an agent a job
+## What can an agent do?
 
-| Example | Allow | Require approval or deny |
+| Example | Allowed | Limits |
 | --- | --- | --- |
-| [Codex](examples/clients/README.md#codex) | Read issues in one repository | Deny access to a second repository |
-| [Claude Code](examples/clients/README.md#claude-code) | Review a proposed change | Approve the exact pull request before creation |
-| [OpenCode](examples/clients/README.md#opencode) | Read a selected project document | Deny writes and unrelated files |
-| [Personal assistant](examples/personal/README.md) | Find open time in a calendar | Review an invitation before sending |
-| [Homelab operator](examples/homelab/README.md) | Inspect an assigned workload | Approve a snapshot and deny deletion |
+| [Codex](examples/clients/README.md#codex) | Read issues in one repository | Other repositories are blocked |
+| [Claude Code](examples/clients/README.md#claude-code) | Review a proposed change | Opening a pull request needs your approval |
+| [OpenCode](examples/clients/README.md#opencode) | Read a selected project document | No edits or access to other files |
+| [Personal assistant](examples/personal/README.md) | Find open time in a calendar | Sending an invitation needs your approval |
 
-These are proposed scenarios. Client names confer no rights. A [standing grant](docs/design.md#standing-grants) can last until revoked while each run uses a short-lived task. **The homelab is the first planned real-world deployment.**
+You choose the permissions for each agent. A [standing grant](docs/design.md#standing-grants) lets an agent repeat a specific action on a resource until you revoke access. Each run still uses a short-lived task. See [all examples](examples/README.md) for setup and deployment scenarios.
 
 [Connect GitHub once](examples/github/README.md) through an App or a reviewed upstream MCP integration. The broker keeps provider tokens out of agent configuration.
 

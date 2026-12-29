@@ -26,7 +26,7 @@
   "obligations": [
     "notify"
   ],
-  "lane": "yellow",
+  "actionCategory": "change",
   "policy": "revision-7",
   "epoch": 7,
   "expires": 1800000000,

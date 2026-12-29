@@ -10,9 +10,9 @@ Build a self-hostable access gateway for AI agents, with MCP as its first interf
 
 Use Rust, Tokio, Axum, Tower, an isolated rmcp adapter, native Cedar, SQLx, SQLite first and optional PostgreSQL. Use webauthn-rs, embedded Svelte, rustls and aws-lc-rs. This trades build complexity for typed transitions and shared policy tooling. Verify native builds before promising supported platforms. License the project under Apache-2.0. Keep Latchward as the working name pending [clearance](research.md).
 
-## D03 · Accepted · External ceiling
+## D03 · Accepted · Access for external agents
 
-External agents may use explicitly granted green actions. An individually named agent may request a matching yellow operation with fresh one-time passkey approval on every invocation. Neither a standing grant nor a parent's name substitutes for that approval. External red is always denied. Disable any client unable to meet proof requirements. Revisit only through an explicit security decision.
+External agents can read or search only the resources explicitly shared with them. To make a change, the operator must grant that specific agent permission to request the action and approve each request with a passkey. A standing grant or a parent agent’s permission cannot replace this approval. External agents cannot perform high-risk actions, even with approval. Disable any client unable to meet proof requirements. Revisit only through an explicit security decision.
 
 ## D04 · Accepted · Secret custody and human approval
 
@@ -20,11 +20,11 @@ Execute through the broker. Keep provider secrets out of agents. A notification 
 
 ## D05 · Provisional · Operations
 
-Use the [homelab](../examples/homelab/README.md) as the first real-world deployment. Its service choices are examples. Start with one operator and an independent audit witness. Carry an owner ID throughout to avoid implicit cross-user sharing. Choose witness storage, retention, maximum lag and recovery objectives after a restore drill. Revisit topology if measured downtime or data loss exceeds those objectives. Keep the agent API private until external authentication and egress tests pass.
+Start with one operator and an independent audit witness. Carry an owner ID throughout to avoid implicit cross-user sharing. Choose witness storage, retention, maximum lag and recovery objectives after a restore drill. Revisit topology if measured downtime or data loss exceeds those objectives. Keep the agent API private until external authentication and egress tests pass.
 
 ## D06 · Open · Identity provider
 
-Evaluate candidate providers in the [first deployment](../examples/homelab/README.md). Evaluate operator login separately from agent authorization. Select based on observed proof binding, protocol conformance, operational cost and recovery. Exchange, rich authorization requests and dynamic client onboarding are separate capabilities. A successful login cannot settle this decision. See [T01](plan.md).
+Test operator login separately from agent authorization for each candidate provider. Select based on observed proof binding, protocol conformance, operational cost and recovery. Exchange, rich authorization requests and dynamic client onboarding are separate capabilities. A successful login cannot settle this decision. See [T01](plan.md).
 
 ## D07 · Proposed · Server-side task state
 
@@ -32,7 +32,7 @@ Prefer a sender-bound access token plus a server-side task record over minting a
 
 ## D08 · Accepted · Standing grants until revoked
 
-An operator can authorize a named enrollment to perform specific actions on a resolved resource until revoked. The broker can issue successive short-lived tasks within that permission without asking the operator to renew it. Each task remains dependent on the live grant. Revocation blocks further admissions under it, including from previously approved tasks. D03 still requires fresh approval for external yellow actions and forbids external red. See [standing grants](design.md#standing-grants).
+An operator can authorize a named enrollment to perform specific actions on a resolved resource until revoked. The broker can issue successive short-lived tasks within that permission without asking the operator to renew it. Each task remains dependent on the live grant. Revocation blocks further admissions under it, including from previously approved tasks. The restrictions on external agents in D03 still apply. See [standing grants](design.md#standing-grants).
 
 ## D09 · Accepted · Evidence for incident investigations
 

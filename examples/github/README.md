@@ -21,9 +21,9 @@ An MCP server is a way to call tools. A PAT is a credential. These choices are i
 
 | Enrollment | Resource | Request | Expected decision |
 | --- | --- | --- | --- |
-| Codex triage | Project Atlas | List issues | Green, until revoked |
-| Claude Code reviewer | Project Atlas | Open a pull request | Yellow, fresh approval for this request |
-| OpenCode documentation assistant | Project Atlas | Read a selected document | Green, only the selected object |
+| Codex triage | Project Atlas | List issues | Allowed until the operator revokes access |
+| Claude Code reviewer | Project Atlas | Open a pull request | Requires approval for each pull request |
+| OpenCode documentation assistant | Project Atlas | Read a selected document | Allowed for this document only |
 | Any of these | Project Atlas | Merge, administer workflows or change permissions | Deny, no grant |
 | Any of these | Another repository | Any action | Deny |
 
