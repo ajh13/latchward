@@ -2,7 +2,35 @@
 
 **Draft 0.1 · 28 December 2026** · [Decisions](decisions.md) · [Evidence](research.md) · [Threat model](threat-model.md)
 
-A task can authorize **which requests an agent may make**. For a sensitive action the operator must also authorize **this particular request**. The broker checks both at the last point where it can still refuse the action.
+A **standing grant** lets an operator give an agent ongoing access to a specific resource. A short-lived **task** limits what the agent may do during one run. When an action also needs **one-time approval**, the operator reviews that exact request. The broker checks all applicable permissions before dispatch.
+
+## Standing grants
+
+Suppose you want an internal maintenance agent to read VM 104 every morning. In the private operator app, select the enrolled agent, choose the VM and the read action, select **Until revoked**, and confirm the resolved scope with a passkey. The agent can run tomorrow without another prompt. It cannot read VM 105, restart VM 104 or pass its permission to another agent.
+
+An illustrative broker record for that permission would look like this.
+
+```yaml
+id: sg-1
+revision: 1
+owner: operator-1
+agent: worker-1
+resource: {provider: cluster-1, vm: "104", generation: a}
+actions: [proxmox.vm.read]
+approval: automatic
+duration: until_revoked
+state: active
+```
+
+**Scope.** Bind the grant to the owner's enrolled agent ID and the provider account, stable resource identity and generation. Display names are labels. Recreating an agent or replacing a VM under the same number gives it no access from the old grant. Deny if the backend cannot verify the binding. List each allowed action explicitly. Additional resources require separate grants. Only an operator can create or change grants.
+
+**Recurring work.** On each run the agent authenticates and requests a short-lived task. The broker can issue it automatically within the intersection of the live grant, current policy and requested scope. Bind the task to the grant ID and revision. Check that binding at issuance, on each request and again at dispatch. Expiring a task leaves the standing grant intact. Starting another task cannot reset grant-wide quotas. No persistent provider credential goes to the agent.
+
+**Approval.** Automatic access covers permitted green actions and explicitly authorized internal yellow actions. An operator can instead require review for each yellow action. A named external agent always needs a fresh approval for yellow. Policy can always demand stricter review. A standing grant never bypasses red safeguards or permits external red. A one-time approval cannot create a standing grant.
+
+**Revocation.** The operator can list grants by agent or resource, inspect actions and last use, and revoke a grant. Show any other permissions that still cover the same access. Serialize revocation with admission. Once revocation commits, block new tasks and further admissions relying on that grant, even for active tasks and pending or approved requests. Never silently substitute a different grant. Work admitted earlier may still finish and needs reconciliation. Editing scope advances the revision. Regranting after revocation requires a new ID. Neither change revives old tasks.
+
+**STOP and recovery.** STOP pauses grant use without deleting standing grants. After operator resume, require new tasks against current grants. On backup restore, keep restored permissions disabled until the operator verifies them against subsequent revocations. Record grant creation, changes, use and revocation with actor, grant ID and revision in the audit trail.
 
 ## A snapshot from start to finish
 
@@ -23,8 +51,8 @@ sequenceDiagram
     H->>B: Fetch immutable intent as operator
     B-->>H: Resolved target, effects, fresh challenge
     H->>B: Operator confirms with passkey
-    B->>B: Verify assertion and bind one grant
-    B->>B: Recheck, consume grant, reserve budget, record dispatch
+    B->>B: Verify assertion and bind one-time approval
+    B->>B: Recheck, consume approval, reserve budget, record dispatch
     B->>P: Execute fixed operation with broker credential
     P-->>B: Provider job ID
     B->>B: Reconcile job, redact, audit
@@ -72,7 +100,7 @@ Use an existing authorization server. If neither provider passes the [interopera
 2. Resolve immutable resource IDs, provider account, tenant, current generation or preconditions and effective defaults. Recheck membership and classification. If identity cannot be established, deny. A VM number or path alone is insufficient.
 3. Evaluate a schema-validated Cedar policy over principal, action, resource and trusted context. Require an explicit allow with zero evaluation errors. Validate the complete policy bundle on load. Reject unknown facts. Lanes and obligations are application rules layered on Cedar's allow/deny decision. An explicit deny never becomes an approval prompt.
 4. Apply the stricter of the tool's minimum lane, resource rules and policy. Enforce obligations such as an independent backup, change window, result filters or dry run. If any obligation is unavailable, deny.
-5. Obtain the grant below when required. Repeat all mutable checks at admission, including resolution, policy, revocation, current trust and remaining budget.
+5. Obtain one-time approval when required. Repeat all mutable checks at admission, including resolution, policy, revocation, current trust and remaining budget.
 
 | Lane | Enrolled internal agent | External agent |
 | --- | --- | --- |
@@ -84,7 +112,7 @@ No general write grant follows from a read. An operator cannot override an absen
 
 ## What the operator approves
 
-The broker constructs an immutable versioned record. A [synthetic example](../tests/intent.json) shows the fields. Include deployment and owner, actor chain, sender binding, task, tool definition revision, provider identity, resolved targets and preconditions, effective arguments, obligations, lane, policy revision, STOP generation, expiry, random nonce and idempotency key.
+The broker constructs an immutable versioned record. A [synthetic example](../tests/intent.json) shows the fields. Include deployment and owner, actor chain, sender binding, task, tool definition revision, provider identity, resolved targets and preconditions, effective arguments, obligations, lane, policy revision, STOP generation, expiry, random nonce and idempotency key. For a task derived from a standing grant, also bind its grant ID and revision into the digest.
 
 Reject duplicate keys before mapping, unknown fields, unsupported numbers and ambiguous strings. Apply typed defaults before hashing. Use [RFC 8785 JCS](https://www.rfc-editor.org/rfc/rfc8785.html) with SHA-256, versioned by the record format. Do not normalize opaque IDs. Avoid floats and encode large provider IDs as strings. Treat stored intents as sensitive. Expose a redacted summary in audit and restrict full detail to the operator.
 
@@ -96,9 +124,9 @@ Cap yellow approval at ten minutes and red at five, always within task expiry. R
 
 ## Dispatch, STOP and recovery
 
-Use separate types for parsed, authenticated, eligible, authorized and dispatchable work. Keep the dispatch constructor private. Store unique keys on `(owner, agent, task, idempotency_key)` and on the use of each grant. Reserve the key with a digest of stable caller input before generating the server nonce. Reuse the same persisted intent on a retry. Never regenerate its deadline.
+Use separate types for parsed, authenticated, eligible, authorized and dispatchable work. Keep the dispatch constructor private. Store unique keys on `(owner, agent, task, idempotency_key)` and on the use of each one-time approval. Reserve the key with a digest of stable caller input before generating the server nonce. Reuse the same persisted intent on a retry. Never regenerate its deadline.
 
-Serialize admission with STOP using a short SQLite write transaction (`BEGIN IMMEDIATE`). For PostgreSQL, lock the same control row first and all mutable authority rows in a stable order. Within the transaction recheck current authority, expiration, resource evidence and immutable policy version. Compare the digest, conditionally consume any required unused grant, decrement shared budget, record the dispatch attempt and append its audit event. Any failed condition or storage error rolls back all local effects. No provider I/O inside the transaction.
+Serialize admission with STOP and grant changes using a short SQLite write transaction (`BEGIN IMMEDIATE`). For PostgreSQL, lock the same control row first and all mutable authority rows in a stable order. Within the transaction recheck current authority, expiration, resource evidence and immutable policy version. Verify any standing grant remains active at the bound revision. Compare the digest, consume only the required one-time approval if applicable, decrement shared budget, record the dispatch attempt and append its audit event. Any failed condition or storage error rolls back all local effects. No provider I/O inside the transaction.
 
 **The commit is the admission boundary.** A single executor sends the admitted operation promptly. Abort unsent work if it observes STOP or stale preconditions. Require provider-side conditions where available. Resource state can change between resolution and the remote call. Refuse sensitive operations if the residual race is unacceptable. Local transactions cannot guarantee exactly-once remote effects.
 
@@ -108,7 +136,7 @@ Serialize admission with STOP using a short SQLite write transaction (`BEGIN IMM
 | STOP races with a committed dispatch | Attempt cancellation where supported. Treat the action as potentially executed and reconcile it. |
 | Crash after intent to dispatch or ambiguous provider timeout | Mark unknown, query by provider job ID or unique operation marker. Never automatically resubmit an uncertain write. Require operator reconciliation if evidence is incomplete. |
 | Broker, policy, vault or audit admission unavailable | Refuse new effects. If STOP cannot be committed, show failure and isolate provider access out of band. Read-only history depends on store availability. |
-| Restore | Start paused with network egress blocked. Establish a fresh deployment generation, invalidate outstanding grants and tasks, reconcile the audit tail and provider state, rotate affected credentials and require operator resume. |
+| Restore | Start paused with network egress blocked. Establish a fresh deployment generation, disable restored standing grants, invalidate one-time approvals and tasks, reconcile the audit tail and provider state, rotate affected credentials and require operator resume. |
 
 Disabling an agent or ancestor task invalidates its descendants at the next check. Certificate revocation, tailnet isolation and upstream credential rotation have different scopes and propagation delays. Use them as complementary controls.
 

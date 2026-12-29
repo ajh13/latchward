@@ -32,6 +32,51 @@ def route(tier, lane, *, eligible, named=False, standing=False, errors=False):
     return "deny"
 
 
+def standing_route(grant, request, tier="internal"):
+    """Model one automatic yellow permission after authentication and task checks."""
+    if not grant or grant.get("active") is not True:
+        return "deny"
+    if not grant.get("id") or not grant.get("revision"):
+        return "deny"
+    if request.get("source") != (grant["id"], grant["revision"]):
+        return "deny"
+    for field in ("owner", "agent", "provider", "vm", "generation", "action"):
+        if not grant.get(field) or grant[field] != request.get(field):
+            return "deny"
+    return route(tier, "yellow", eligible=True, named=True, standing=True)
+
+
+class StandingGrantExamples(unittest.TestCase):
+    def setUp(self):
+        self.grant = dict(id="sg-1", revision=1, active=True, owner="operator-1",
+                          agent="worker-1", provider="cluster-1", vm="104",
+                          generation="a", action="proxmox.vm.snapshot")
+        self.request = dict(owner="operator-1", agent="worker-1", provider="cluster-1",
+                            vm="104", generation="a", action="proxmox.vm.snapshot")
+
+    def test_successive_tasks_until_revoked(self):
+        for task in ("morning", "evening"):
+            request = dict(self.request, task=task, source=("sg-1", 1))
+            self.assertEqual(standing_route(self.grant, request), "allow")
+        self.grant["active"] = False
+        self.assertEqual(standing_route(self.grant, request), "deny")
+
+    def test_no_transfer_or_revival(self):
+        request = dict(self.request, source=("sg-1", 1))
+        for field in self.request:
+            with self.subTest(field=field):
+                self.assertEqual(standing_route(self.grant, {**request, field: "other"}), "deny")
+        self.assertEqual(standing_route(None, request), "deny")
+        self.assertEqual(standing_route(dict(self.grant, revision=2), request), "deny")
+        self.assertEqual(standing_route(dict(self.grant, id="sg-2"), request), "deny")
+
+    def test_external_yellow_still_requires_approval(self):
+        request = dict(self.request, source=("sg-1", 1))
+        self.assertEqual(standing_route(self.grant, request, "external"), "prompt")
+        self.grant["active"] = False
+        self.assertEqual(standing_route(self.grant, request, "external"), "deny")
+
+
 class PolicyExamples(unittest.TestCase):
     def test_external_ceiling(self):
         for standing in (True, False):
@@ -119,7 +164,7 @@ class AdmissionExamples(unittest.TestCase):
             self.db.execute("UPDATE control SET policy='revision-8'")
         self.assertFalse(admit(self.db, INTENT))
 
-    def test_grant_cannot_be_replayed(self):
+    def test_one_time_approval_cannot_be_replayed(self):
         self.assertTrue(admit(self.db, INTENT))
         self.assertFalse(admit(self.db, INTENT))
         self.assertEqual(self.db.execute("SELECT count(*) FROM audit").fetchone(), (1,))

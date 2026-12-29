@@ -29,3 +29,7 @@ Keep authentik and Keycloak under consideration. Evaluate operator login separat
 ## D07 · Proposed · Server-side task state
 
 Prefer a sender-bound access token plus a server-side task record over minting another portable bearer credential. A task handle is a lookup key with no independent authority. This simplifies online STOP and ancestor checks at the cost of an online dependency. Revisit the transport mapping after client experiments. Keep offline delegation disabled.
+
+## D08 · Accepted · Standing grants until revoked
+
+An operator can authorize a named enrollment to perform specific actions on a resolved resource until revoked. The broker can issue successive short-lived tasks within that permission without asking the operator to renew it. Each task remains dependent on the live grant. Revocation blocks further admissions under it, including from previously approved tasks. D03 still requires fresh approval for external yellow actions and forbids external red. See [standing grants](design.md#standing-grants).

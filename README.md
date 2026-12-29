@@ -4,6 +4,8 @@ Latchward is a self-hosted MCP gateway and capability broker that lets agents re
 
 **Design draft · No deployable gateway yet.** Start with the [system design](docs/design.md), [research and source notes](docs/research.md) or [first implementation tasks](docs/plan.md).
 
+For recurring work, a [standing grant](docs/design.md#standing-grants) lets you give one enrolled agent specific actions on one resource **until you revoke access**. Each run still uses a short-lived task.
+
 Suppose a release agent needs a snapshot before a deployment. It can list the VMs its task covers. To snapshot one, it submits a specific VM and snapshot name. The operator sees the resolved target and consequences, approves once with a passkey, and the broker uses its own provider credential. Changing the VM invalidates that approval.
 
 | Request | Named external agent | Other enrolled external agent |
