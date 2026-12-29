@@ -6,14 +6,16 @@ Latchward is an open-source access gateway for AI agents. Choose which resources
 
 ## Proposed first release
 
-[The v0.1 proposal](docs/adr/0011-github-only.md) scopes Latchward to one operator, enrolled internal agents authenticated with mTLS and a GitHub App. The broker keeps installation credentials out of agent configuration.
+[The v0.1 proposal](docs/adr/0011-github-only.md) covers GitHub development and release workflows for one operator and enrolled internal agents using mTLS. Agents connect to one MCP endpoint. The broker manages GitHub App credentials and keeps them out of agent configuration. Release checks retain a separate identity wherever GitHub or the deployer requires one.
 
-| Action | What the operator authorizes |
+| Job | Access |
 | --- | --- |
-| `issue.list` | List issues in a selected repository. A [standing grant](docs/design.md#standing-grants) can cover recurring reads until revoked. |
-| `pull_request.create` | The operator reviews the exact pull request and approves it with a passkey every time. |
+| Investigate a change | Read selected repositories, source files, issues, diffs, pull requests and CI results. |
+| Prepare a proposal | Publish changes on assigned branches, update issues, comment and open pull requests. Require approval by default or allow specific recurring work with a [standing grant](docs/design.md#standing-grants). |
+| Request a release | Merge a reviewed pull request or start a specific workflow only with fresh passkey approval and independent checks. |
+| Confirm rollout | Compare the merged revision with deployment and health evidence. The existing deployer keeps control of production. |
 
-Each run uses a short-lived task. No comments, merges or other writes. The [five release gates](docs/adr/0011-github-only.md#release-gates) must pass with a simulated provider before any real GitHub App is connected.
+Start with issue listing and opening a pull request against a fake GitHub adapter. The [release gates](docs/adr/0011-github-only.md#release-gates) must pass before any real GitHub App connection. The [migration guide](docs/github-migration.md) explains how to move existing Apps behind one endpoint and retire redundant credentials without losing independent checks.
 
 ## Longer-term examples
 
@@ -25,7 +27,7 @@ Start from an agent, resource or operation ID. Follow the [example incident](doc
 
 ## Work on the design
 
-Run `python3 scripts/check.py` from the checkout with Python 3.10+ and SQLite support. Offline checks cover local documentation links and synthetic [authorization](tests/test_contract.py) and [audit](tests/test_audit.py) examples. They provide no security boundary.
+Run `python3 scripts/check.py` from the checkout with Python 3.10+ and SQLite support. Offline checks cover local documentation links and synthetic [authorization](tests/test_contract.py), [release](tests/test_release.py) and [audit](tests/test_audit.py) examples. They provide no security boundary.
 
 - [Decisions](docs/decisions.md) · [Implementation plan](docs/plan.md) · [Research](docs/research.md)
 - [Threat model](docs/threat-model.md) · [Backend feasibility](docs/backends.md)

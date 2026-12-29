@@ -14,6 +14,7 @@ Assume an attacker can control an agent's next request through tool output or pr
 | Broker → audit | Durable event before dispatch, separate witness, restricted access and redaction | Detect a missing witnessed prefix. Post-checkpoint loss and a compromised signer limit guarantees. |
 | Vault or broker compromise | Isolate services and credentials, restrict paths and egress, monitor provider logs independently | A compromised executor can exercise its own credentials. Isolate it, revoke at providers, rebuild from reviewed sources and rotate affected keys. |
 | Source → CI | Immutable action pins, read-only checkout, no secrets in PR jobs, review build changes | An untrusted fork must never run on a trusted internal runner or publish a release. |
+| Publisher → release verifier | Separate signing authority, pin the status issuer and check the reviewed head and base again. | A publisher cannot authorize its own release, even when it reproduces the expected check name. A single compromised signer can defeat role separation. |
 | Broker → upstream MCP | Pin reviewed definitions and credential destinations. Enforce resource and output scope independently. | A changed tool, cross-owner cursor or redirect must fail before data release. A server with unchanged metadata can still misbehave. |
 | Administrator → audit history | Separate append, investigation and retention rights. Replicate evidence independently and audit exports. | A compromised broker can omit events or lie about new work. Compare with provider and identity records. Mark gaps explicitly. |
 

@@ -31,6 +31,10 @@ Assign identifiers on the trusted side. Preserve untrusted caller IDs separately
 
 An operation can span several requests. Link the attempt, approval, dispatch, response and any later reconciliation by the same broker operation ID. Append corrections. Never rewrite an unknown result to hide the original uncertainty.
 
+## Release investigations
+
+Join each operation to its specific App, installation, credential version and revocation outcome. Preserve the proposal author, verifier and expected status issuer, operator approval, actual merge actor, reviewed head and base, resulting commit and run attempt. Correlate the deployment observer's independent revision, artifact digest, health and rollback evidence. Show missing links as unknown. An accepted GitHub write is insufficient evidence of a successful rollout. See [T12](github-migration.md).
+
 ## Operational logs and alerts
 
 Emit structured service logs with UTC time, severity, component and build, deployment, operation or request ID, latency, bounded error code and dependency health. Set rotation and disk quotas separately from audit storage. Keep debug logging off by default, time-limit changes and audit who enabled it. Redaction applies at every level. Diagnostics can be sampled, security evidence cannot.

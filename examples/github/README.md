@@ -1,10 +1,10 @@
 # One GitHub connection for your agents
 
-**[Proposed v0.1](../../docs/adr/0011-github-only.md)** uses only the native GitHub App route for issue listing and operator-approved pull request creation. Use a fake adapter until all five gates pass. PATs, upstream MCP and other tools below are future options.
+**[Proposed v0.1](../../docs/adr/0011-github-only.md)** uses native GitHub App connections for the [development and release workflow](../../docs/github-migration.md). Use a fake adapter until all five gates pass. PATs, upstream MCP and other tools below are future options.
 
 **Proposed operator workflow.** Connect GitHub once in Latchward, then point [each coding client](../clients/README.md) at Latchward. A GitHub connection establishes what the broker can do. The operator separately decides what each agent may do.
 
-## Choose how Latchward talks to GitHub
+## Connection choices including future work
 
 | Route | Use it for | What the broker holds |
 | --- | --- | --- |
@@ -26,10 +26,10 @@ An MCP server is a way to call tools. A PAT is a credential. These choices are i
 | Codex triage | Project Atlas | List issues | Allowed until the operator revokes access |
 | Claude Code reviewer | Project Atlas | Open a pull request | Requires approval for each pull request |
 | OpenCode documentation assistant | Project Atlas | Read a selected document | Allowed for this document only |
-| Any of these | Project Atlas | Merge, administer workflows or change permissions | Deny, no grant |
+| Any of these | Project Atlas | Merge or dispatch a workflow | Deny without a separate release grant, fresh approval and independent checks |
 | Any of these | Another repository | Any action | Deny |
 
-## Reuse GitHub MCP safely
+## Future work · Reuse GitHub MCP safely
 
 [GitHub's MCP server](https://github.com/github/github-mcp-server) documents OAuth and PAT authentication. Its [remote configuration](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md) and [tool filters](https://github.com/github/github-mcp-server/blob/main/docs/server-configuration.md) support narrowing the offered tools. Verify the actual credential, permissions and returned schema in a disposable environment. These settings illustrate one proposed internal mapping, **not a live configuration**.
 

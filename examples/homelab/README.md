@@ -1,6 +1,6 @@
 # Homelab · first real-world deployment
 
-**[Proposed v0.1](../../docs/adr/0011-github-only.md)** starts with enrolled internal agents using a GitHub App after all five gates pass. The infrastructure adapters, external identity services and snapshot workflow below are future work.
+**[Proposed v0.1](../../docs/adr/0011-github-only.md)** starts with enrolled internal agents using the [GitHub release migration](../../docs/github-migration.md) after all five gates pass. Keep existing release and rollback controls active while migrating one responsibility at a time. The infrastructure adapters, external identity services and snapshot workflow below are future work.
 
 This is the first planned deployment of Latchward. All names, IDs and records here are synthetic. No live environment has been configured. The [core contract](../../docs/design.md) must work without these products.
 

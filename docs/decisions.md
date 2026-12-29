@@ -4,7 +4,7 @@ Updated 29 December 2026. Accepted decisions guide the proposed implementation. 
 
 ## D11 · Proposed · [GitHub only for v0.1](adr/0011-github-only.md)
 
-D11 scopes the first release within design draft 0.2. The two version numbers refer to different things. D08 permits recurring issue reads and permission to request a pull request. Every pull request still needs fresh consent. External agents (D03), authorization server selection (D06), portable token flows (D07) and upstream connectors (D10) are deferred. Use mTLS-bound server-side tasks in v0.1.
+D11 scopes the first release within design draft 0.2. The two version numbers refer to different things. D08 covers recurring reads and narrowly scoped internal proposals. Merges and workflow dispatch always require fresh consent and independent checks. External agents (D03), authorization server selection (D06), portable token flows (D07) and upstream connectors (D10) are deferred. Use mTLS-bound server-side tasks in v0.1.
 
 ## D01 · Accepted · Product boundary
 
@@ -45,3 +45,7 @@ Require a durable, unsampled [audit trail](audit.md) for access decisions, data 
 ## D10 · Proposed · One agent endpoint, reviewed upstream connections
 
 Let the operator choose between a native provider API and a reviewed upstream MCP tool per action. Keep connection credentials separate from grants. Prefer an installation-scoped App for ongoing GitHub automation and permit a narrowly scoped, expiring PAT only at the executor for a verified destination. Start upstream MCP with a read-only mapping. Revisit broader support after [T11](plan.md) demonstrates isolation, auditability and safe failure on tool changes.
+
+## D12 · Accepted · One endpoint with independent release authority
+
+Provide one Latchward endpoint with broker-selected credentials per operation. Retain a separate release identity wherever GitHub or the deployment policy checks who authorized a release. The migration sequence remains proposed. Start with existing identities and consolidate only where the [migration checks](github-migration.md) prove that independence, deployment attribution and recovery survive. Keep the rollout controller outside the agent interface. High-impact actions require independent evidence and fresh operator approval.

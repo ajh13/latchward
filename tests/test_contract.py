@@ -21,9 +21,17 @@ def route(tier, action, *, eligible, errors=False):
     """D11 pre-approval decision after enrollment, task and policy checks."""
     if tier != "internal" or eligible is not True or errors is not False:
         return "deny"
-    if action == "issue.list":
+    if action in {
+        "repository.list", "repository.read", "file.read", "code.search", "branch.list",
+        "commit.read", "issue.list", "issue.read", "pull_request.list", "pull_request.read",
+        "diff.read", "ci.read", "ci.log.read", "release.read",
+    }:
         return "allow"
-    if action == "pull_request.create":
+    if action in {
+        "issue.create", "issue.update", "issue.comment", "pull_request.comment",
+        "branch.create", "commit.publish", "pull_request.create", "pull_request.update",
+        "pull_request.merge", "workflow.dispatch",
+    }:
         return "prompt"
     return "deny"
 
@@ -39,7 +47,15 @@ def standing_route(grant, request, tier="internal"):
     for field in ("owner", "agent", "provider", "resource", "generation", "action"):
         if not grant.get(field) or grant[field] != request.get(field):
             return "deny"
-    return route(tier, request["action"], eligible=True)
+    decision = route(tier, request["action"], eligible=True)
+    # Only model the explicit PR exception. Assume the content and budget checks passed.
+    if decision == "prompt" and request["action"] == "pull_request.create":
+        if grant.get("automatic") is True:
+            for field in ("head", "base"):
+                if not grant.get(field) or grant[field] != request.get(field):
+                    return "deny"
+            return "allow"
+    return decision
 
 
 class StandingGrantExamples(unittest.TestCase):
@@ -50,10 +66,26 @@ class StandingGrantExamples(unittest.TestCase):
         self.request = dict(owner="operator-1", agent="worker-1", provider="account-1",
                             resource="repo-7", generation="a", action="issue.list")
 
-    def test_each_pull_request_needs_fresh_approval(self):
+    def test_each_pull_request_needs_fresh_approval_by_default(self):
         grant = dict(self.grant, action="pull_request.create")
         for task in ("morning", "evening"):
             request = dict(self.request, task=task, action=grant["action"], source=("sg-1", 1))
+            self.assertEqual(standing_route(grant, request), "prompt")
+
+    def test_pr_grant_requires_explicit_automatic_mode(self):
+        request = dict(self.request, action="pull_request.create", source=("sg-1", 1),
+                       head="work/one", base="main")
+        grant = dict(self.grant, action=request["action"], automatic=True,
+                     head="work/one", base="main")
+        self.assertEqual(standing_route(grant, request), "allow")
+        self.assertEqual(standing_route(grant, dict(request, head="other")), "deny")
+        self.assertEqual(standing_route(grant, dict(request, base="other")), "deny")
+        self.assertEqual(standing_route(grant, request, tier="external"), "deny")
+
+    def test_standing_permission_never_auto_releases(self):
+        for action in ("pull_request.merge", "workflow.dispatch"):
+            grant = dict(self.grant, action=action, automatic=True)
+            request = dict(self.request, action=action, source=("sg-1", 1))
             self.assertEqual(standing_route(grant, request), "prompt")
 
     def test_successive_tasks_until_revoked(self):
@@ -79,6 +111,12 @@ class StandingGrantExamples(unittest.TestCase):
 
 
 class PolicyExamples(unittest.TestCase):
+    def test_release_and_collaboration_are_separate(self):
+        for action in ("issue.comment", "commit.publish", "workflow.dispatch", "pull_request.merge"):
+            self.assertEqual(route("internal", action, eligible=True), "prompt")
+            self.assertEqual(route("internal", action, eligible=False), "deny")
+            self.assertEqual(route("external", action, eligible=True), "deny")
+
     def test_only_enrolled_internal_agents(self):
         for tier in ("external", "unknown", None):
             for action in ("issue.list", "pull_request.create"):
@@ -90,7 +128,7 @@ class PolicyExamples(unittest.TestCase):
                 self.assertEqual(route("internal", action, eligible=eligible, errors=errors), "deny")
 
     def test_unsupported_actions_stay_disabled(self):
-        for action in ("issue.comment", "pull_request.merge", "repository.delete",
+        for action in ("status.write", "pull_request.approve", "repository.delete",
                        "document.read", "unknown", None):
             self.assertEqual(route("internal", action, eligible=True), "deny")
 

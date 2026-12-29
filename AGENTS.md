@@ -2,7 +2,7 @@
 
 This is a design-stage repository. Start with [README](README.md), then read the relevant [decisions](docs/decisions.md) and one task in [the plan](docs/plan.md). The normative proposal lives in [design](docs/design.md). [Research](docs/research.md) records evidence. Tests model a subset of the proposal.
 
-Read the [proposed v0.1 scope](docs/adr/0011-github-only.md) for first-release work. Only enrolled internal agents can list issues or propose pull requests through the GitHub App. Each new pull request needs fresh passkey approval. Use a fake adapter until all five gates pass.
+Read the [proposed v0.1 scope](docs/adr/0011-github-only.md) for first-release work. Only enrolled internal agents may use the [GitHub catalog](docs/github-migration.md#action-catalog). Proposals require approval by default. Merges and workflow dispatch always require fresh passkey approval and independent checks. Use a fake adapter until all five gates pass.
 
 ## One task per change
 

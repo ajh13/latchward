@@ -6,9 +6,9 @@ Latchward manages AI agent access to files, repositories, calendars, services an
 
 ## Proposed v0.1 boundary
 
-[ADR D11](adr/0011-github-only.md) proposes the first release inside this wider design. The only provider is a GitHub App. One operator enrolls internal agents with mTLS client certificates and uses the embedded private UI for approvals, STOP and resume. Bind each short-lived task to the verified certificate and enrollment. Deny missing, expired, revoked or mismatched identities. No external clients or OAuth server integration in this release.
+[ADR D11](adr/0011-github-only.md) proposes the first release inside this wider design. GitHub is the only provider. The broker chooses a scoped App identity for each operation. One operator enrolls internal agents with mTLS client certificates and uses the embedded private UI for approvals, STOP and resume. Bind each short-lived task to the verified certificate and enrollment. Deny missing, expired, revoked or mismatched identities. No external clients or OAuth server integration in this release.
 
-Expose only `issue.list` and `pull_request.create` through MCP Streamable HTTP. The former can use a standing grant. The latter always needs a fresh passkey assertion for the exact operation. The broker uses native Cedar, SQLx with SQLite and independent append-only audit export. Run the [five synthetic gates](adr/0011-github-only.md#release-gates) before any real GitHub App connection.
+Expose the [reviewed GitHub actions](github-migration.md#action-catalog) through MCP Streamable HTTP. Begin with `issue.list` and an approval-gated `pull_request.create`. Expand through scoped development actions and release requests. Keep the actual deployer independent. Separate GitHub identities wherever branch rules or downstream controls rely on them. The broker uses native Cedar, SQLx with SQLite and independent append-only audit export. Run the [five synthetic gates](adr/0011-github-only.md#release-gates) before any real GitHub App connection.
 
 The remaining sections describe the longer-term design. Broader permissions, deployment options and alternative protocols do not expand v0.1.
 
@@ -59,7 +59,7 @@ state: active
 
 **Recurring work.** On each run the agent authenticates and requests a short-lived task. The broker can issue it automatically within the intersection of the live grant, current policy and requested scope. Bind the task to the grant ID and revision. Check that binding at issuance, on each request and again at dispatch. Expiring a task leaves the standing grant intact. Starting another task cannot reset grant-wide quotas. No persistent provider credential goes to the agent.
 
-**Approval.** In v0.1, permission to request a pull request never authorizes execution. The operator must approve each new intent. A future policy could let internal agents repeat selected changes. Future external agents would still need individual permission and fresh approval for every change. Standing grants cannot bypass the [rules for high-risk actions](design.md#authorization-stages). Approving one request never creates a standing grant.
+**Approval.** Changes require fresh approval by default. A trusted internal agent can use an explicit standing grant for a constrained proposal, such as opening a pull request from its assigned branch into one approved base. Evaluate each exact request and its indirect effects. A standing grant cannot authorize a merge, workflow dispatch or production deployment. Future external agents would still need fresh approval for every change.
 
 **Revocation.** The operator can list grants by agent or resource, inspect actions and last use, and revoke a grant. Show any other permissions that still cover the same access. Serialize revocation with admission. Once revocation commits, block new tasks and further admissions relying on that grant, even for active tasks and pending or approved requests. Never silently substitute a different grant. Work admitted earlier may still finish and needs reconciliation. Editing scope advances the revision. Regranting after revocation requires a new ID. Neither change revives old tasks.
 
@@ -77,7 +77,7 @@ Choose one execution route for each operation. Record it in the immutable intent
 
 ## A pull request from start to finish
 
-An operator gives an enrolled internal agent a 15-minute task to propose one pull request in a specific repository. The operator must approve the resolved source commit, destination and content. Read access and merge permission are separate.
+An operator gives an enrolled internal agent a 15-minute task to propose one pull request in a specific repository. This example uses the default policy. The operator must approve the resolved source commit, destination and content. Read access and merge permission are separate.
 
 ```mermaid
 sequenceDiagram
@@ -106,7 +106,7 @@ sequenceDiagram
     G-->>A: Completed
 ```
 
-In v0.1, the agent can repeat the same authenticated tool call with its original idempotency key to check status. This lookup cannot dispatch another write or consume another approval. No third agent tool is exposed.
+In v0.1, the agent can repeat the same authenticated tool call with its original idempotency key to check status. This lookup cannot dispatch another write or consume another approval. The lookup adds no independent permission.
 
 The agent may see `pending`, `running`, `succeeded`, `denied`, `expired`, `failed` or `unknown`. The operation ID is a reference. Reading status needs a current grant for that operation and the same owner, agent and task. If the task expires, only an authorized operator can reconcile it. A repeated submit with the same key returns the existing status after access checks. A different target under that key fails with a conflict.
 
@@ -160,7 +160,7 @@ When adding OAuth, use an existing authorization server. If neither provider pas
 
 The broker derives the action category from the operation and its effects. For example, reading a document can be routine while exporting an entire collection can be high risk. The default is to deny any action without explicit permission.
 
-The following matrix describes future policy options. For v0.1, always deny external agents, always deny actions outside the two-tool catalog and require fresh approval for every pull request.
+The following matrix describes future policy options. For v0.1, deny external agents and actions outside the [GitHub catalog](github-migration.md#action-catalog). Never let a standing grant approve a merge or workflow dispatch.
 
 | Action | Internal agent | External agent |
 | --- | --- | --- |
