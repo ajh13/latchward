@@ -8,7 +8,7 @@ import sqlite3
 import unittest
 
 INTENT = json.loads(Path(__file__).with_name("intent.json").read_text(encoding="utf-8"))
-EXPECTED = "0000fa0b623847dc8132ccc456707538a27dd9e90623c32c822b0404a997053c"
+EXPECTED = "be1e8d45cd7cda5bdea86cce19e952597052473ef6b6b121d8702482725f56ab"
 
 
 def digest(record):
@@ -17,42 +17,42 @@ def digest(record):
     return sha256(encoded.encode("ascii")).hexdigest()
 
 
-def route(tier, lane, *, eligible, named=False, standing=False, errors=False):
+def route(tier, category, *, eligible, named=False, standing=False, errors=False):
     """Pre-approval outcome after task, device and policy checks."""
     if not eligible or errors or tier not in ("internal", "external"):
         return "deny"
-    if lane == "green":
+    if category == "read":
         return "allow"
-    if lane == "yellow":
+    if category == "change":
         if tier == "external":
             return "prompt" if named else "deny"
         return "allow" if standing else "prompt"
-    if lane == "red" and tier == "internal":
+    if category == "high_risk" and tier == "internal":
         return "step-up"
     return "deny"
 
 
 def standing_route(grant, request, tier="internal"):
-    """Model one automatic yellow permission after authentication and task checks."""
+    """Model a standing permission to make a change after authentication and task checks."""
     if not grant or grant.get("active") is not True:
         return "deny"
     if not grant.get("id") or not grant.get("revision"):
         return "deny"
     if request.get("source") != (grant["id"], grant["revision"]):
         return "deny"
-    for field in ("owner", "agent", "provider", "vm", "generation", "action"):
+    for field in ("owner", "agent", "provider", "resource", "generation", "action"):
         if not grant.get(field) or grant[field] != request.get(field):
             return "deny"
-    return route(tier, "yellow", eligible=True, named=True, standing=True)
+    return route(tier, "change", eligible=True, named=True, standing=True)
 
 
 class StandingGrantExamples(unittest.TestCase):
     def setUp(self):
         self.grant = dict(id="sg-1", revision=1, active=True, owner="operator-1",
-                          agent="worker-1", provider="cluster-1", vm="104",
-                          generation="a", action="proxmox.vm.snapshot")
-        self.request = dict(owner="operator-1", agent="worker-1", provider="cluster-1",
-                            vm="104", generation="a", action="proxmox.vm.snapshot")
+                          agent="worker-1", provider="account-1", resource="repo-7",
+                          generation="a", action="pull_request.create")
+        self.request = dict(owner="operator-1", agent="worker-1", provider="account-1",
+                            resource="repo-7", generation="a", action="pull_request.create")
 
     def test_successive_tasks_until_revoked(self):
         for task in ("morning", "evening"):
@@ -70,7 +70,7 @@ class StandingGrantExamples(unittest.TestCase):
         self.assertEqual(standing_route(dict(self.grant, revision=2), request), "deny")
         self.assertEqual(standing_route(dict(self.grant, id="sg-2"), request), "deny")
 
-    def test_external_yellow_still_requires_approval(self):
+    def test_external_change_still_requires_approval(self):
         request = dict(self.request, source=("sg-1", 1))
         self.assertEqual(standing_route(self.grant, request, "external"), "prompt")
         self.grant["active"] = False
@@ -81,27 +81,31 @@ class PolicyExamples(unittest.TestCase):
     def test_external_ceiling(self):
         for standing in (True, False):
             for named in (True, False):
-                for lane, expected in (
-                    ("green", "allow"),
-                    ("yellow", "prompt" if named else "deny"),
-                    ("red", "deny"),
+                for category, expected in (
+                    ("read", "allow"),
+                    ("change", "prompt" if named else "deny"),
+                    ("high_risk", "deny"),
                     ("other", "deny"),
                 ):
-                    with self.subTest(standing=standing, named=named, lane=lane):
-                        self.assertEqual(route("external", lane, eligible=True,
+                    with self.subTest(standing=standing, named=named, category=category):
+                        self.assertEqual(route("external", category, eligible=True,
                                                named=named, standing=standing), expected)
 
     def test_no_approval_overrides_ineligibility_or_errors(self):
         for tier in ("internal", "external"):
-            for lane in ("green", "yellow", "red"):
-                self.assertEqual(route(tier, lane, eligible=False, named=True), "deny")
-                self.assertEqual(route(tier, lane, eligible=True, errors=True), "deny")
-        self.assertEqual(route("unknown", "green", eligible=True), "deny")
+            for category in ("read", "change", "high_risk"):
+                self.assertEqual(route(tier, category, eligible=False, named=True), "deny")
+                self.assertEqual(route(tier, category, eligible=True, errors=True), "deny")
+        self.assertEqual(route("unknown", "read", eligible=True), "deny")
 
     def test_internal_rules(self):
-        self.assertEqual(route("internal", "yellow", eligible=True), "prompt")
-        self.assertEqual(route("internal", "yellow", eligible=True, standing=True), "allow")
-        self.assertEqual(route("internal", "red", eligible=True, standing=True), "step-up")
+        self.assertEqual(route("internal", "change", eligible=True), "prompt")
+        self.assertEqual(route("internal", "change", eligible=True, standing=True), "allow")
+        self.assertEqual(route("internal", "high_risk", eligible=True, standing=True), "step-up")
+
+    def test_approval_binds_action_category(self):
+        self.assertEqual(INTENT["actionCategory"], "change")
+        self.assertNotEqual(digest({**INTENT, "actionCategory": "read"}), EXPECTED)
 
     def test_fixture_digest_and_object_order(self):
         self.assertEqual(digest(INTENT), EXPECTED)
@@ -109,7 +113,7 @@ class PolicyExamples(unittest.TestCase):
 
 
 def admit(db, intent, now=1799999900):
-    """One pre-approved, eligible yellow intent. Model local admission only."""
+    """One eligible change with one-time approval. Model local admission only."""
     with db:
         db.execute("BEGIN IMMEDIATE")
         paused, epoch, policy = db.execute("SELECT * FROM control").fetchone()
@@ -147,15 +151,17 @@ class AdmissionExamples(unittest.TestCase):
 
     def test_target_or_arguments_changed(self):
         for section, field, value in (
-            ("target", "vm", "105"),
+            ("target", "id", "repo-8"),
             ("target", "generation", "generation-b"),
-            ("arguments", "includeMemory", True),
+            ("arguments", "sourceCommit", "commit-2"),
         ):
             changed = deepcopy(INTENT)
             changed[section][field] = value
             self.assertFalse(admit(self.db, changed))
-        for field in ("agent", "task", "sender", "nonce", "manifest", "idempotencyKey"):
+        for field in ("agent", "task", "sender", "nonce", "manifest", "idempotencyKey",
+                      "connection", "route"):
             self.assertFalse(admit(self.db, {**INTENT, field: "different"}))
+        self.assertFalse(admit(self.db, {**INTENT, "connectionRevision": 3}))
         self.assertTrue(admit(self.db, INTENT))
 
     def test_expiry_and_policy_change(self):

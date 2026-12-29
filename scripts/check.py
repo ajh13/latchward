@@ -12,7 +12,7 @@ sys.dont_write_bytecode = True
 
 def check_links():
     errors = []
-    for directory in (ROOT, ROOT / "docs", ROOT / ".github"):
+    for directory in (ROOT, ROOT / "docs", ROOT / "examples", ROOT / ".github"):
         pattern = "*.md" if directory == ROOT else "**/*.md"
         for page in sorted(directory.glob(pattern)):
             for number, line in enumerate(page.read_text(encoding="utf-8").splitlines(), 1):

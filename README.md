@@ -1,29 +1,32 @@
 # Latchward
 
-Latchward is a self-hosted MCP gateway and capability broker that lets agents request narrow, approval-gated access to infrastructure and personal data without receiving reusable secrets.
+Latchward is an open-source access gateway for AI agents. Choose which resources an agent can use, decide which actions need approval, and investigate what happened afterward. The broker holds provider credentials and exposes narrow actions through MCP.
 
-**Design draft · No deployable gateway yet.** Start with the [system design](docs/design.md), [research and source notes](docs/research.md) or [first implementation tasks](docs/plan.md).
+**Design draft · No deployable gateway yet.** Start with the [system design](docs/design.md) and [audit and incident response guide](docs/audit.md).
 
-For recurring work, a [standing grant](docs/design.md#standing-grants) lets you give one enrolled agent specific actions on one resource **until you revoke access**. Each run still uses a short-lived task.
+## What can an agent do?
 
-Suppose a release agent needs a snapshot before a deployment. It can list the VMs its task covers. To snapshot one, it submits a specific VM and snapshot name. The operator sees the resolved target and consequences, approves once with a passkey, and the broker uses its own provider credential. Changing the VM invalidates that approval.
-
-| Request | Named external agent | Other enrolled external agent |
+| Example | Allowed | Limits |
 | --- | --- | --- |
-| List approved resources | Within a green grant | Within a green grant |
-| Snapshot one VM | Fresh approval if explicitly eligible | Denied |
-| Delete a VM | Denied | Denied |
-| Retrieve a provider token | No such tool | No such tool |
+| [Codex](examples/clients/README.md#codex) | Read issues in one repository | Other repositories are blocked |
+| [Claude Code](examples/clients/README.md#claude-code) | Review a proposed change | Opening a pull request needs your approval |
+| [OpenCode](examples/clients/README.md#opencode) | Read a selected project document | No edits or access to other files |
+| [Personal assistant](examples/personal/README.md) | Find open time in a calendar | Sending an invitation needs your approval |
 
-All access also requires a valid sender-bound identity, task, policy and budget. No anonymous actions.
+You choose the permissions for each agent. A [standing grant](docs/design.md#standing-grants) lets an agent repeat a specific action on a resource until you revoke access. Each run still uses a short-lived task. See [all examples](examples/README.md) for setup and deployment scenarios.
+
+[Connect GitHub once](examples/github/README.md) through an App or a reviewed upstream MCP integration. The broker keeps provider tokens out of agent configuration.
+
+## Investigate an unexpected action
+
+Start from an agent, resource or operation ID. Follow the [example incident](docs/audit.md#worked-incident) from a permitted read through a denied write and revocation. The design tracks what the broker returned, the authority it used and whether a provider confirmed a change. It also identifies missing evidence. Direct access outside Latchward falls outside this record.
 
 ## Work on the design
 
-Run `python3 scripts/check.py` from the checkout with Python 3.10+ and SQLite support. It runs offline, checks the documentation and exercises the [executable design examples](tests/test_contract.py). The examples model decisions and database races. They provide no security boundary.
+Run `python3 scripts/check.py` from the checkout with Python 3.10+ and SQLite support. Offline checks cover local documentation links and synthetic [authorization](tests/test_contract.py) and [audit](tests/test_audit.py) examples. They provide no security boundary.
 
-- [Security boundaries and failure cases](docs/threat-model.md)
-- [Backend feasibility and test requirements](docs/backends.md)
-- [Decisions and open questions](docs/decisions.md)
+- [Decisions](docs/decisions.md) · [Implementation plan](docs/plan.md) · [Research](docs/research.md)
+- [Threat model](docs/threat-model.md) · [Backend feasibility](docs/backends.md)
 - [Contribution guide](CONTRIBUTING.md) · [Agent instructions](AGENTS.md) · [Private reports](SECURITY.md)
 
 Licensed under [Apache-2.0](LICENSE). Latchward is the working project name. Name clearance is still open.
