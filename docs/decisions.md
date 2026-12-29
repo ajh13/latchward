@@ -1,6 +1,10 @@
 # Decision record
 
-Updated 28 December 2026. Accepted decisions guide the proposed implementation. Provisional defaults allow design work to proceed and can change after experiments. No entry represents a deployed control.
+Updated 29 December 2026. Accepted decisions guide the proposed implementation. Provisional defaults allow design work to proceed and can change after experiments. No entry represents a deployed control.
+
+## D11 · Proposed · [GitHub only for v0.1](adr/0011-github-only.md)
+
+D11 scopes the first release within design draft 0.2. The two version numbers refer to different things. D08 permits recurring issue reads and permission to request a pull request. Every pull request still needs fresh consent. External agents (D03), authorization server selection (D06), portable token flows (D07) and upstream connectors (D10) are deferred. Use mTLS-bound server-side tasks in v0.1.
 
 ## D01 · Accepted · Product boundary
 

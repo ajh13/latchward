@@ -1,12 +1,14 @@
 # Homelab · first real-world deployment
 
+**[Proposed v0.1](../../docs/adr/0011-github-only.md)** starts with enrolled internal agents using a GitHub App after all five gates pass. The infrastructure adapters, external identity services and snapshot workflow below are future work.
+
 This is the first planned deployment of Latchward. All names, IDs and records here are synthetic. No live environment has been configured. The [core contract](../../docs/design.md) must work without these products.
 
 ## Proposed layout
 
 Use one operator, a dedicated broker guest, a separate gateway and a private approval app over Tailscale. Keep agent workers away from provider networks. Use step-ca for short-lived workload certificates, single-node OpenBao for scoped credentials and an independently administered append-only destination for audit events and signed checkpoints. Discord may carry an expiring locator with no approval authority. Never send resource details there. Keep remote access closed until the client and identity tests pass.
 
-## First workload
+## Future infrastructure workload
 
 Start with a fake provider, then a read-only Proxmox inventory in an isolated pool. Grant one maintenance agent access to VM 104 until revoked. Verify that VM 105 and a replacement reusing 104 remain inaccessible. A numeric ID alone cannot establish identity. Disable the operation if the adapter cannot reliably detect replacement.
 

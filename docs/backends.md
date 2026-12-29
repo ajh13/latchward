@@ -2,6 +2,15 @@
 
 All entries are proposed. Use synthetic providers for conformance tests. Require denial and redaction tests before enabling any new verb.
 
+## Proposed v0.1 GitHub adapter
+
+[D11](adr/0011-github-only.md) uses a native GitHub App connection. Only the broker handles [installation tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app). Scope requests to the selected repository ID and minimum permissions. Record the attempt before contacting GitHub, including credential issuance and protected resolution. Deny unknown identity, ownership changes and broader-than-requested scope.
+
+- **`issue.list`.** [GitHub issue endpoints](https://docs.github.com/en/rest/issues/issues#list-repository-issues) can return pull requests. Exclude entries with the `pull_request` key, enforce the repository boundary and cap pagination, fields, counts and bytes before release. Exercise mixed pages with synthetic responses.
+- **`pull_request.create`.** Bind the installation, repository ID, source repository, head branch, resolved source commit, base, title, body and effective options. Revalidate at admission and before sending. [GitHub's create endpoint](https://docs.github.com/en/rest/pulls/pulls#create-a-pull-request) accepts branch names. A last-minute check cannot atomically pin a moving branch. Test a branch change between lookup and dispatch. If the adapter cannot preserve the approved intent, keep the write disabled. A mismatch discovered during reconciliation is an incident, never a reason to resubmit.
+
+These are design requirements from a documentation review. Live behavior remains unverified. The other providers and upstream mechanisms below are future work.
+
 ## Adapter contract
 
 A versioned manifest declares action name, input and output schemas, minimum approval requirements, owner and resource resolver, credential reference, network destinations, cost limits, retry semantics, provider preconditions, dry-run support and result projection. Bind its revision into the intent. Resolution may only use narrowly authorized reads. Execute accepts a broker-created dispatch permit for the resolved operation. Return a typed outcome and sanitized provider reference. The broker owns policies, grants, budget and secrets.
@@ -24,7 +33,7 @@ Use a reviewed mapping for each action. Start with [GitHub issue listing](../exa
 
 | Backend | Smallest useful scope | Blocker or test before expansion |
 | --- | --- | --- |
-| GitHub App | Resolve installation and repository IDs, request minimum permissions and project a few fields. Opening a pull request requires approval unless an internal agent has a standing grant for that action. | [Installation tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) normally expire after an hour and can be narrowed for repository installations. Check the permissions actually returned. Keep tokens in the broker. Reject unsupported installation types and test a transferred repository. |
+| GitHub App | Resolve installation and repository IDs, request minimum permissions and project a few fields. Every new pull request needs fresh passkey approval. | [Installation tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) normally expire after an hour and can be narrowed for repository installations. Check the permissions actually returned. Keep tokens in the broker. Reject unsupported installation types and test a transferred repository. |
 | Fixed HTTP adapter | One provider, fixed scheme, host, path template, method and allowlisted fields. Inject a broker-held PAT or OAuth credential only after destination validation. | Reject arbitrary URLs, redirects, alternate authorities and ambiguous encodings. Pin a validated address for the connection while retaining TLS hostname checks. Block loopback, link-local, metadata and private destinations except exact configured internal services. Cap time, decompressed size and response type. |
 | Local files | Separate read and create-only roots, dedicated accounts, size/type budgets, no overwrite. | Use directory handles and [openat2 containment](https://man7.org/linux/man-pages/man2/openat2.2.html) on Linux. Forbid symlinks and mount escapes, reject special files and account for hard links. Hold the verified descriptor. Test rename races, case aliases, Unicode and network filesystem semantics. Disable writes if equivalent isolation is unavailable. |
 

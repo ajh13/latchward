@@ -4,18 +4,20 @@ Latchward is an open-source access gateway for AI agents. Choose which resources
 
 **Design draft · No deployable gateway yet.** Start with the [system design](docs/design.md) and [audit and incident response guide](docs/audit.md).
 
-## What can an agent do?
+## Proposed first release
 
-| Example | Allowed | Limits |
-| --- | --- | --- |
-| [Codex](examples/clients/README.md#codex) | Read issues in one repository | Other repositories are blocked |
-| [Claude Code](examples/clients/README.md#claude-code) | Review a proposed change | Opening a pull request needs your approval |
-| [OpenCode](examples/clients/README.md#opencode) | Read a selected project document | No edits or access to other files |
-| [Personal assistant](examples/personal/README.md) | Find open time in a calendar | Sending an invitation needs your approval |
+[The v0.1 proposal](docs/adr/0011-github-only.md) scopes Latchward to one operator, enrolled internal agents authenticated with mTLS and a GitHub App. The broker keeps installation credentials out of agent configuration.
 
-You choose the permissions for each agent. A [standing grant](docs/design.md#standing-grants) lets an agent repeat a specific action on a resource until you revoke access. Each run still uses a short-lived task. See [all examples](examples/README.md) for setup and deployment scenarios.
+| Action | What the operator authorizes |
+| --- | --- |
+| `issue.list` | List issues in a selected repository. A [standing grant](docs/design.md#standing-grants) can cover recurring reads until revoked. |
+| `pull_request.create` | The operator reviews the exact pull request and approves it with a passkey every time. |
 
-[Connect GitHub once](examples/github/README.md) through an App or a reviewed upstream MCP integration. The broker keeps provider tokens out of agent configuration.
+Each run uses a short-lived task. No comments, merges or other writes. The [five release gates](docs/adr/0011-github-only.md#release-gates) must pass with a simulated provider before any real GitHub App is connected.
+
+## Longer-term examples
+
+The [coding client examples](examples/clients/README.md) cover Codex, Claude Code and OpenCode. The [broader design](docs/design.md) also explores personal assistants, other providers and upstream MCP. These examples describe future integrations. Client compatibility remains unverified.
 
 ## Investigate an unexpected action
 

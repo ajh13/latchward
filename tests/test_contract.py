@@ -8,7 +8,7 @@ import sqlite3
 import unittest
 
 INTENT = json.loads(Path(__file__).with_name("intent.json").read_text(encoding="utf-8"))
-EXPECTED = "be1e8d45cd7cda5bdea86cce19e952597052473ef6b6b121d8702482725f56ab"
+EXPECTED = "4335759390497390ef94b64c39a2427f57893f0391e5ce44b9396fa85f184e5e"
 
 
 def digest(record):
@@ -17,23 +17,19 @@ def digest(record):
     return sha256(encoded.encode("ascii")).hexdigest()
 
 
-def route(tier, category, *, eligible, named=False, standing=False, errors=False):
-    """Pre-approval outcome after task, device and policy checks."""
-    if not eligible or errors or tier not in ("internal", "external"):
+def route(tier, action, *, eligible, errors=False):
+    """D11 pre-approval decision after enrollment, task and policy checks."""
+    if tier != "internal" or eligible is not True or errors is not False:
         return "deny"
-    if category == "read":
+    if action == "issue.list":
         return "allow"
-    if category == "change":
-        if tier == "external":
-            return "prompt" if named else "deny"
-        return "allow" if standing else "prompt"
-    if category == "high_risk" and tier == "internal":
-        return "step-up"
+    if action == "pull_request.create":
+        return "prompt"
     return "deny"
 
 
 def standing_route(grant, request, tier="internal"):
-    """Model a standing permission to make a change after authentication and task checks."""
+    """A matching grant establishes eligibility, never one-time consent."""
     if not grant or grant.get("active") is not True:
         return "deny"
     if not grant.get("id") or not grant.get("revision"):
@@ -43,16 +39,22 @@ def standing_route(grant, request, tier="internal"):
     for field in ("owner", "agent", "provider", "resource", "generation", "action"):
         if not grant.get(field) or grant[field] != request.get(field):
             return "deny"
-    return route(tier, "change", eligible=True, named=True, standing=True)
+    return route(tier, request["action"], eligible=True)
 
 
 class StandingGrantExamples(unittest.TestCase):
     def setUp(self):
         self.grant = dict(id="sg-1", revision=1, active=True, owner="operator-1",
                           agent="worker-1", provider="account-1", resource="repo-7",
-                          generation="a", action="pull_request.create")
+                          generation="a", action="issue.list")
         self.request = dict(owner="operator-1", agent="worker-1", provider="account-1",
-                            resource="repo-7", generation="a", action="pull_request.create")
+                            resource="repo-7", generation="a", action="issue.list")
+
+    def test_each_pull_request_needs_fresh_approval(self):
+        grant = dict(self.grant, action="pull_request.create")
+        for task in ("morning", "evening"):
+            request = dict(self.request, task=task, action=grant["action"], source=("sg-1", 1))
+            self.assertEqual(standing_route(grant, request), "prompt")
 
     def test_successive_tasks_until_revoked(self):
         for task in ("morning", "evening"):
@@ -70,38 +72,27 @@ class StandingGrantExamples(unittest.TestCase):
         self.assertEqual(standing_route(dict(self.grant, revision=2), request), "deny")
         self.assertEqual(standing_route(dict(self.grant, id="sg-2"), request), "deny")
 
-    def test_external_change_still_requires_approval(self):
+    def test_unknown_resource_identity(self):
         request = dict(self.request, source=("sg-1", 1))
-        self.assertEqual(standing_route(self.grant, request, "external"), "prompt")
-        self.grant["active"] = False
-        self.assertEqual(standing_route(self.grant, request, "external"), "deny")
+        del request["generation"]
+        self.assertEqual(standing_route(self.grant, request), "deny")
 
 
 class PolicyExamples(unittest.TestCase):
-    def test_external_ceiling(self):
-        for standing in (True, False):
-            for named in (True, False):
-                for category, expected in (
-                    ("read", "allow"),
-                    ("change", "prompt" if named else "deny"),
-                    ("high_risk", "deny"),
-                    ("other", "deny"),
-                ):
-                    with self.subTest(standing=standing, named=named, category=category):
-                        self.assertEqual(route("external", category, eligible=True,
-                                               named=named, standing=standing), expected)
+    def test_only_enrolled_internal_agents(self):
+        for tier in ("external", "unknown", None):
+            for action in ("issue.list", "pull_request.create"):
+                self.assertEqual(route(tier, action, eligible=True), "deny")
 
-    def test_no_approval_overrides_ineligibility_or_errors(self):
-        for tier in ("internal", "external"):
-            for category in ("read", "change", "high_risk"):
-                self.assertEqual(route(tier, category, eligible=False, named=True), "deny")
-                self.assertEqual(route(tier, category, eligible=True, errors=True), "deny")
-        self.assertEqual(route("unknown", "read", eligible=True), "deny")
+    def test_deny_missing_authority_or_policy_errors(self):
+        for action in ("issue.list", "pull_request.create"):
+            for eligible, errors in ((False, False), (None, False), (True, True), (True, None)):
+                self.assertEqual(route("internal", action, eligible=eligible, errors=errors), "deny")
 
-    def test_internal_rules(self):
-        self.assertEqual(route("internal", "change", eligible=True), "prompt")
-        self.assertEqual(route("internal", "change", eligible=True, standing=True), "allow")
-        self.assertEqual(route("internal", "high_risk", eligible=True, standing=True), "step-up")
+    def test_unsupported_actions_stay_disabled(self):
+        for action in ("issue.comment", "pull_request.merge", "repository.delete",
+                       "document.read", "unknown", None):
+            self.assertEqual(route("internal", action, eligible=True), "deny")
 
     def test_approval_binds_action_category(self):
         self.assertEqual(INTENT["actionCategory"], "change")
@@ -154,12 +145,18 @@ class AdmissionExamples(unittest.TestCase):
             ("target", "id", "repo-8"),
             ("target", "generation", "generation-b"),
             ("arguments", "sourceCommit", "commit-2"),
+            ("arguments", "sourceRepository", "repo-8"),
+            ("arguments", "head", "other-branch"),
+            ("arguments", "base", "other-base"),
+            ("arguments", "title", "Another title"),
+            ("arguments", "body", "Another description"),
+            ("grant", "revision", 2),
         ):
             changed = deepcopy(INTENT)
             changed[section][field] = value
             self.assertFalse(admit(self.db, changed))
         for field in ("agent", "task", "sender", "nonce", "manifest", "idempotencyKey",
-                      "connection", "route"):
+                      "connection", "route", "installation"):
             self.assertFalse(admit(self.db, {**INTENT, field: "different"}))
         self.assertFalse(admit(self.db, {**INTENT, "connectionRevision": 3}))
         self.assertTrue(admit(self.db, INTENT))
@@ -169,6 +166,11 @@ class AdmissionExamples(unittest.TestCase):
         with self.db:
             self.db.execute("UPDATE control SET policy='revision-8'")
         self.assertFalse(admit(self.db, INTENT))
+
+    def test_approval_cannot_authorize_a_second_request(self):
+        self.assertTrue(admit(self.db, INTENT))
+        next_request = {**INTENT, "nonce": "new", "idempotencyKey": "pr-2"}
+        self.assertFalse(admit(self.db, next_request))
 
     def test_one_time_approval_cannot_be_replayed(self):
         self.assertTrue(admit(self.db, INTENT))

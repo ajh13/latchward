@@ -1,5 +1,7 @@
 # One GitHub connection for your agents
 
+**[Proposed v0.1](../../docs/adr/0011-github-only.md)** uses only the native GitHub App route for issue listing and operator-approved pull request creation. Use a fake adapter until all five gates pass. PATs, upstream MCP and other tools below are future options.
+
 **Proposed operator workflow.** Connect GitHub once in Latchward, then point [each coding client](../clients/README.md) at Latchward. A GitHub connection establishes what the broker can do. The operator separately decides what each agent may do.
 
 ## Choose how Latchward talks to GitHub

@@ -1,5 +1,7 @@
 # Coding agents over MCP
 
+**Future compatibility examples.** The OAuth configurations below do not apply to [v0.1](../../docs/adr/0011-github-only.md), which requires enrolled internal clients with mTLS. No client compatibility is assumed.
+
 Use a separate enrollment, OAuth registration and sender key for each example. The names below describe client software. The broker trusts the authenticated enrollment and its execution environment. A hosted agent remains external even if it uses the same software as a local developer.
 
 These examples use synthetic public client IDs and a reserved `.invalid` endpoint. They illustrate documented client syntax and proposed permissions. There is no live Latchward server. Do not add provider credentials to client configuration.

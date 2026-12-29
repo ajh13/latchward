@@ -2,6 +2,8 @@
 
 This is a design-stage repository. Start with [README](README.md), then read the relevant [decisions](docs/decisions.md) and one task in [the plan](docs/plan.md). The normative proposal lives in [design](docs/design.md). [Research](docs/research.md) records evidence. Tests model a subset of the proposal.
 
+Read the [proposed v0.1 scope](docs/adr/0011-github-only.md) for first-release work. Only enrolled internal agents can list issues or propose pull requests through the GitHub App. Each new pull request needs fresh passkey approval. Use a fake adapter until all five gates pass.
+
 ## One task per change
 
 1. State the intended behavior, affected trust boundary and a negative case. Check `git status --short` and preserve unrelated edits.
@@ -13,7 +15,7 @@ This is a design-stage repository. Start with [README](README.md), then read the
 ## Invariants
 
 - No reusable provider secrets in responses, logs, fixtures or the gateway. No arbitrary URL, shell or secret-read tool.
-- Deny on missing facts, Cedar errors or stale authority. Separate task eligibility from human approval. External agents need individual permission and fresh passkey approval for each change, even with a standing grant. Always deny high-risk actions to external agents.
+- Deny on missing facts, Cedar errors or stale authority. Separate task eligibility from human approval. In future releases, external agents need individual permission and fresh passkey approval for each change, even with a standing grant. Always deny high-risk actions to external agents.
 - Bind approval to the resolved operation. Revalidate at dispatch. STOP blocks new admissions. Never automatically retry an uncertain write.
 - Ask for human review of changes to authorization, audit, secret handling, CI permissions or dependencies. Never point tests at live infrastructure, accounts or credential stores.
 

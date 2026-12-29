@@ -4,6 +4,14 @@
 
 Latchward manages AI agent access to files, repositories, calendars, services and infrastructure. Operators can set permissions and investigate unexpected actions in one place. MCP is the first interface. All interfaces use the same authorization and audit path.
 
+## Proposed v0.1 boundary
+
+[ADR D11](adr/0011-github-only.md) proposes the first release inside this wider design. The only provider is a GitHub App. One operator enrolls internal agents with mTLS client certificates and uses the embedded private UI for approvals, STOP and resume. Bind each short-lived task to the verified certificate and enrollment. Deny missing, expired, revoked or mismatched identities. No external clients or OAuth server integration in this release.
+
+Expose only `issue.list` and `pull_request.create` through MCP Streamable HTTP. The former can use a standing grant. The latter always needs a fresh passkey assertion for the exact operation. The broker uses native Cedar, SQLx with SQLite and independent append-only audit export. Run the [five synthetic gates](adr/0011-github-only.md#release-gates) before any real GitHub App connection.
+
+The remaining sections describe the longer-term design. Broader permissions, deployment options and alternative protocols do not expand v0.1.
+
 ## What happened and why?
 
 An unexpected pull request appears in a repository. The operator should be able to look up the provider reference and find the originating client enrollment, task, resolved repository, exact policy and grant revisions, operator decision, credential version and outcome. If the broker cannot establish a link, show the gap. A shared provider identity alone cannot identify the agent.
@@ -20,7 +28,7 @@ flowchart LR
     B --> D[(Decisions and audit)]
     D --> W[Independent evidence store]
     B --> N[Native adapter]
-    B --> M[Reviewed MCP adapter]
+    B -.-> M[Future upstream MCP adapter]
     N --> P[Provider API]
     M --> S[Upstream MCP server]
 ```
@@ -51,7 +59,7 @@ state: active
 
 **Recurring work.** On each run the agent authenticates and requests a short-lived task. The broker can issue it automatically within the intersection of the live grant, current policy and requested scope. Bind the task to the grant ID and revision. Check that binding at issuance, on each request and again at dispatch. Expiring a task leaves the standing grant intact. Starting another task cannot reset grant-wide quotas. No persistent provider credential goes to the agent.
 
-**Approval.** You can let an internal agent repeat an approved change, such as adding a label to issues in one repository, or require review each time. External agents need individual permission and fresh approval for every change. Standing grants cannot bypass the [rules for high-risk actions](design.md#authorization-stages). Approving one request never creates a standing grant.
+**Approval.** In v0.1, permission to request a pull request never authorizes execution. The operator must approve each new intent. A future policy could let internal agents repeat selected changes. Future external agents would still need individual permission and fresh approval for every change. Standing grants cannot bypass the [rules for high-risk actions](design.md#authorization-stages). Approving one request never creates a standing grant.
 
 **Revocation.** The operator can list grants by agent or resource, inspect actions and last use, and revoke a grant. Show any other permissions that still cover the same access. Serialize revocation with admission. Once revocation commits, block new tasks and further admissions relying on that grant, even for active tasks and pending or approved requests. Never silently substitute a different grant. Work admitted earlier may still finish and needs reconciliation. Editing scope advances the revision. Regranting after revocation requires a new ID. Neither change revives old tasks.
 
@@ -59,7 +67,7 @@ state: active
 
 ## Connected services
 
-Point [Codex, Claude Code or OpenCode](../examples/clients/README.md) at one Latchward endpoint. Operators add a provider connection once and grant actions independently to each enrollment. A connection identifies the destination, account, reviewed adapter revision and credential reference. Its presence grants zero access by itself.
+In a future deployment, point [Codex, Claude Code or OpenCode](../examples/clients/README.md) at one Latchward endpoint. Operators add a provider connection once and grant actions independently to each enrollment. A connection identifies the destination, account, reviewed adapter revision and credential reference. Its presence grants zero access by itself.
 
 - **Native API.** Use typed adapters when the broker needs precise control over resource identity, request construction or reconciliation. A GitHub App installation is the preferred path for ongoing repository automation.
 - **Upstream MCP.** The broker acts as a separate MCP client. Expose only reviewed, namespaced mappings with pinned schemas, explicit resource resolution and redaction. Treat discovery and results as untrusted. A changed tool is disabled until reviewed.
@@ -69,7 +77,7 @@ Choose one execution route for each operation. Record it in the immutable intent
 
 ## A pull request from start to finish
 
-An operator authorizes a named external reviewer to propose one pull request in a specific repository within 15 minutes. The operator must approve the resolved source commit, destination and content. Read access and merge permission are separate.
+An operator gives an enrolled internal agent a 15-minute task to propose one pull request in a specific repository. The operator must approve the resolved source commit, destination and content. Read access and merge permission are separate.
 
 ```mermaid
 sequenceDiagram
@@ -79,8 +87,9 @@ sequenceDiagram
     participant H as Approval app
     participant P as Provider
     A->>G: tools/call pull_request.create
-    G->>B: Authenticated envelope over mTLS
-    B->>B: Verify task, resolve repository and commit, check eligibility, persist intent
+    G->>B: Verified mTLS identity and request
+    B->>B: Check task and grant, record intent before provider access
+    B->>B: Resolve repository and commit, evaluate policy, freeze intent
     B-->>G: Pending operation ID
     G-->>A: Pending, no side effect
     H->>B: Fetch immutable intent as operator
@@ -97,6 +106,8 @@ sequenceDiagram
     G-->>A: Completed
 ```
 
+In v0.1, the agent can repeat the same authenticated tool call with its original idempotency key to check status. This lookup cannot dispatch another write or consume another approval. No third agent tool is exposed.
+
 The agent may see `pending`, `running`, `succeeded`, `denied`, `expired`, `failed` or `unknown`. The operation ID is a reference. Reading status needs a current grant for that operation and the same owner, agent and task. If the task expires, only an authorized operator can reconcile it. A repeated submit with the same key returns the existing status after access checks. A different target under that key fails with a conflict.
 
 ## Boundaries and deployment
@@ -111,7 +122,7 @@ The agent may see `pending`, `running`, `succeeded`, `denied`, `expired`, `faile
 
 Use distinct service identities, filesystems and network policies. Only the broker executor's service identity can read the necessary credential store entries. Allow provider traffic only from the corresponding executor. The approval origin connects directly to the broker over authenticated service transport, outside the agent route. Keep enrollment and recovery private. Keep identities, signed policy revisions, credential references and audit history scoped to an owner. A shared host weakens isolation against local compromise.
 
-One Rust workspace uses Tokio, Axum and Tower. Keep `rmcp` within the inbound and upstream MCP adapters. Put protocol-neutral types, identity, policy, approval, audit and backend interfaces behind separate crate boundaries. Use SQLx with SQLite first, PostgreSQL after equivalent concurrency tests. Embed the Svelte/TypeScript UI and verify assertions using `webauthn-rs`. Use rustls with aws-lc-rs. No production Node service is required.
+One Rust workspace uses Tokio, Axum and Tower. Confine `rmcp` to the inbound adapter crate in v0.1. Put protocol-neutral types, identity, policy, approval, audit and backend interfaces behind separate crate boundaries. Use SQLx with SQLite first, PostgreSQL after equivalent concurrency tests. Embed the Svelte/TypeScript UI and verify assertions using `webauthn-rs`. Use rustls with aws-lc-rs. No production Node service is required.
 
 ## Deployment profiles
 
@@ -127,17 +138,17 @@ All profiles enforce the same authorization and evidence rules. Disable a capabi
 
 Target [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http). Support `tools/list` and `tools/call` on one HTTPS endpoint. Validate Origin, size, content type, request metadata and routing headers against the parsed body. Reject inconsistent or ambiguous input. Authorize each call independently. Treat list responses as private and avoid shared caching. Expose only supported, visible tools. A listing grants no rights. Exclude arbitrary HTTP, shell and credential retrieval entirely.
 
-Use [MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization). Return a 401 challenge with protected resource metadata for missing or invalid credentials. Pin trusted issuers, check discovery, issuer, audience, expiry, scopes and sender binding. Require the canonical MCP resource URI, pre-registered clients initially, exact redirects and PKCE S256 for interactive code flows. Validate the authorization response issuer. Never put tokens in URLs or pass MCP credentials to a downstream API. Add another resource URI for a JSON mirror only with separate audience tests.
+For future OAuth clients, use [MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization). Return a 401 challenge with protected resource metadata for missing or invalid credentials. Pin trusted issuers, check discovery, issuer, audience, expiry, scopes and sender binding. Require the canonical MCP resource URI, pre-registered clients initially, exact redirects and PKCE S256 for interactive code flows. Validate the authorization response issuer. Never put tokens in URLs or pass MCP credentials to a downstream API. Add another resource URI for a JSON mirror only with separate audience tests.
 
-The gateway and broker verifier form **one logical protected resource**. On the private authenticated hop the verifier receives the original access evidence and request, validates them against the configured external URI and independently derives the principal. Replay tracking is authoritative at the broker. Never trust client forwarding headers or a gateway-supplied allow bit. Never log the envelope. A distinct downstream resource requires its own credentials.
+In that future OAuth profile, the gateway and broker verifier form **one logical protected resource**. On the private authenticated hop the verifier receives the original access evidence and request, validates them against the configured external URI and independently derives the principal. Replay tracking is authoritative at the broker. Never trust client forwarding headers or a gateway-supplied allow bit. Never log the envelope. A distinct downstream resource requires its own credentials.
 
-- **Managed workload.** An operator issues a short-lived, single-use invitation bound to a workload. Generate a key there, verify possession, record the approved identity and enroll a short-lived certificate from the configured issuer. Check certificate binding at the terminating TLS peer. If the gateway terminates mTLS, it is trusted for peer evidence. An internal TLS certificate proves only the gateway's identity.
-- **Laptop and local model.** Bind human login to a registered device key where supported. Treat a model or image digest as inventory unless separately attested. Network policy limits reachability. It cannot prove which process issued a request.
-- **External client.** Require DPoP with access-token binding, key thumbprint, method, external URI, token hash, time window and replay checks. Require a fresh server nonce where configured. Reject bearer fallback. DPoP leaves request bodies outside the proof. A compromised TLS terminator can substitute an eligible request. Independent approval protects the operator-reviewed action but cannot recover agent intent. See [threat model](threat-model.md).
+- **Managed workload (v0.1).** An operator issues a short-lived, single-use invitation bound to a workload. Generate a key there, verify possession, record the approved identity and enroll a short-lived certificate from the configured issuer. Check certificate binding at the terminating TLS peer. If the gateway terminates mTLS, it is trusted for peer evidence. An internal TLS certificate proves only the gateway's identity.
+- **Laptop and local model (future).** Bind human login to a registered device key where supported. Treat a model or image digest as inventory unless separately attested. Network policy limits reachability. It cannot prove which process issued a request.
+- **External client (future).** Require DPoP with access-token binding, key thumbprint, method, external URI, token hash, time window and replay checks. Require a fresh server nonce where configured. Reject bearer fallback. DPoP leaves request bodies outside the proof. A compromised TLS terminator can substitute an eligible request. Independent approval protects the operator-reviewed action but cannot recover agent intent. See [threat model](threat-model.md).
 - **Task.** Keep an opaque broker-side task record bound to the authenticated subject, client, key, operator, rights, constraints, budget, expiry, policy revision and STOP generation. Pass a non-secret task reference and idempotency key in namespaced request metadata. They convey no standalone authority. Verify actual client support before freezing the mapping. Prefer 15 minutes with a 60-minute ceiling, capped by parent and identity expiry. Identity lifetime is at most one hour.
-- **Delegation.** Child tasks must narrow the allowed actions, resources, duration and shared budgets. They cannot relax approval requirements. Check all ancestors online. Register the child's key independently and keep the actor chain. A named external permission never transfers implicitly. Disable delegation until tests cover escalation, revocation and simultaneous children. An IdP exchange alone cannot enforce these constraints.
+- **Delegation (future).** Child tasks must narrow the allowed actions, resources, duration and shared budgets. They cannot relax approval requirements. Check all ancestors online. Register the child's key independently and keep the actor chain. A named external permission never transfers implicitly. Disable delegation until tests cover escalation, revocation and simultaneous children. An IdP exchange alone cannot enforce these constraints.
 
-Use an existing authorization server. If neither provider passes the [interoperability tests](plan.md), keep the affected client profile disabled. Do not silently drop sender constraints or implement a new OAuth server.
+When adding OAuth, use an existing authorization server. If neither provider passes the [interoperability tests](plan.md), keep the affected client profile disabled. Do not silently drop sender constraints or implement a new OAuth server.
 
 ## Authorization stages
 
@@ -148,6 +159,8 @@ Use an existing authorization server. If neither provider passes the [interopera
 5. Obtain one-time approval when required. Repeat all mutable checks at admission, including resolution, policy, revocation, current trust and remaining budget.
 
 The broker derives the action category from the operation and its effects. For example, reading a document can be routine while exporting an entire collection can be high risk. The default is to deny any action without explicit permission.
+
+The following matrix describes future policy options. For v0.1, always deny external agents, always deny actions outside the two-tool catalog and require fresh approval for every pull request.
 
 | Action | Internal agent | External agent |
 | --- | --- | --- |

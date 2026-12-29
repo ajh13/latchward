@@ -21,10 +21,12 @@
     "base": "main",
     "sourceCommit": "commit-1",
     "title": "Update guide",
-    "body": "Reviewed change"
+    "body": "Reviewed change",
+    "sourceRepository": "repo-7",
+    "head": "docs-update"
   },
   "obligations": [
-    "notify"
+    "passkey_approval"
   ],
   "actionCategory": "change",
   "policy": "revision-7",
@@ -34,5 +36,10 @@
   "idempotencyKey": "pr-1",
   "connection": "app-1",
   "connectionRevision": 2,
-  "route": "native"
+  "route": "native",
+  "installation": "install-1",
+  "grant": {
+    "id": "grant-1",
+    "revision": 1
+  }
 }

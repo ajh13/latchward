@@ -1,5 +1,7 @@
 # Latchward examples
 
+The [v0.1 proposal](../docs/adr/0011-github-only.md) covers only the native GitHub App path with enrolled internal agents. Other integrations are future work.
+
 Each example shows how to scope access, review a request and investigate activity. These are proposed workflows using synthetic data.
 
 | Goal | Example |
