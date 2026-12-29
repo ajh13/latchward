@@ -1,0 +1,8 @@
+{"seq":101,"utc":"2026-12-28T09:00:00Z","op":"op-1","event":"allow","agent":"triage-1","grant":"sg-1.1","task":"task-1","action":"issue.list","resource":"repo-7","connection":"github-issues.3"}
+{"seq":102,"utc":"2026-12-28T09:01:00Z","op":"op-1","event":"admit","agent":"triage-1","grant":"sg-1.1","task":"task-1","action":"issue.list","resource":"repo-7","connection":"github-issues.3"}
+{"seq":103,"utc":"2026-12-28T09:02:00Z","op":"op-1","event":"provider_ok","agent":"triage-1","grant":"sg-1.1","task":"task-1","action":"issue.list","resource":"repo-7","connection":"github-issues.3","provider_ref":"p-31"}
+{"seq":104,"utc":"2026-12-28T09:03:00Z","op":"op-1","event":"release","agent":"triage-1","grant":"sg-1.1","task":"task-1","action":"issue.list","resource":"repo-7","connection":"github-issues.3","records":3}
+{"seq":105,"utc":"2026-12-28T09:04:00Z","op":"op-2","event":"deny","agent":"triage-1","grant":"sg-1.1","task":"task-1","action":"issue.comment","resource":"repo-7","connection":"github-issues.3","reason":"action_out_of_scope"}
+{"seq":106,"utc":"2026-12-28T09:05:00Z","op":"op-ctl","event":"revoke","agent":"triage-1","grant":"sg-1.1","actor":"operator-1","action":"grant.revoke"}
+{"seq":107,"utc":"2026-12-28T09:06:00Z","op":"op-3","event":"deny","agent":"triage-1","grant":"sg-1.1","task":"task-1","action":"issue.list","resource":"repo-7","connection":"github-issues.3","reason":"grant_revoked"}
+{"seq":108,"utc":"2026-12-28T09:07:00Z","op":"op-log","event":"export","agent":"triage-1","grant":"sg-1.1","actor":"investigator-1","action":"audit.export"}
