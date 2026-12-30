@@ -10,6 +10,8 @@ allow = [
 # Separate, unmodified files in the D13 passkey stack only. Preserve notices
 # and provide MPL source access with binaries. Review again on version changes.
 exceptions = [
+    # LLVM libFuzzer carries the permissive NCSA notice. Tooling only.
+    { crate = "libfuzzer-sys@0.4.13", allow = ["NCSA"] },
     { crate = "crypto-glue@0.2.3", allow = ["MPL-2.0"] },
     { crate = "webauthn-attestation-ca@0.6.3", allow = ["MPL-2.0"] },
     { crate = "webauthn-authenticator-rs@0.6.3", allow = ["MPL-2.0"] },
