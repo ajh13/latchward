@@ -169,6 +169,37 @@ async fn merge_without_authority() {
     assert!(l.sim.controller.authorized().is_none());
 }
 #[tokio::test]
+async fn passing_ci_does_not_authorize_main() {
+    let mut l = lab().await;
+    let (first, ticket) = l.start().await;
+    l.clock.store(15, SeqCst);
+    assert_eq!(
+        l.sim.health(&l.b, &first, true, old()).await.unwrap(),
+        Phase::Committed
+    );
+    let prior = l.sim.controller.authorized().cloned().unwrap();
+
+    let mut revision = snapshot().candidate;
+    revision.artifact = Digest::of(b"candidate");
+    let commit = "c".repeat(40);
+    let evidence = &mut l.sim.controller.snapshot.evidence;
+    evidence.commit = commit.clone();
+    evidence.artifact = revision.artifact;
+    l.sim.controller.merge(commit, revision);
+    let next = l.plan(2);
+    assert!(l.sim.controller.snapshot.check(&next, 15).is_ok());
+    assert_eq!(l.sim.controller.authorized(), Some(&prior));
+    assert_eq!(l.sim.controller.observed(), prior.1);
+
+    // Even presenting the previous signed ticket cannot promote this valid plan.
+    let result = l.sim.execute(&l.b, &next, &ticket).await;
+    l.denied(result, "drift").await;
+    assert_eq!(l.sim.controller.executions(), 1);
+    assert_eq!(l.sim.controller.authorized(), Some(&prior));
+    assert_eq!(l.sim.controller.observed(), prior.1);
+}
+
+#[tokio::test]
 async fn effect_escalation() {
     let mut l = lab().await;
     for n in 0..8 {
