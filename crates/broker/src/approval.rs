@@ -55,6 +55,16 @@ impl Review {
             challenge: Mutex::new(None),
         }
     }
+    async fn prior(&self, db: &mut Db) -> Result<Option<(String, String, bool)>> {
+        let Operation::Deploy(p) = self.intent.operation() else {
+            return Ok(None);
+        };
+        let slot = hash(&(&p.service.provider_id, &p.environment.provider_id))?.hex();
+        Ok(sqlx::query_as(
+            "SELECT a.intent,r.phase,a.active FROM admissions a JOIN rollouts r ON a.intent=r.intent
+             WHERE a.slot=? ORDER BY a.fence DESC LIMIT 1"
+        ).bind(slot).fetch_optional(db).await?)
+    }
     async fn status(&self, db: &mut Db) -> Result<Decision> {
         let i = &self.intent;
         let b = &self.broker;
@@ -80,6 +90,9 @@ impl Review {
                 };
             }
         }
+        if d == Decision::Pending && self.prior(db).await?.is_some_and(|(_, _, active)| active) {
+            return Ok(Decision::Conflict);
+        }
         Ok(d)
     }
     pub(crate) fn target(&self) -> String {
@@ -93,6 +106,14 @@ impl Review {
         let mut fields = vec![("Workload", i.task().principal.workload.clone())];
         let action = match i.operation() {
             Operation::Deploy(p) => {
+                if let Some((id, phase, active)) = self.prior(&mut db).await? {
+                    let status = if active && matches!(phase.as_str(), "Executing" | "Approved") {
+                        "Unknown · held"
+                    } else {
+                        &phase
+                    };
+                    fields.push(("Prior reservation", format!("{status} · {id}")));
+                }
                 fields.extend([
                     ("Environment", p.environment.name.clone()),
                     ("Digest", p.desired.artifact.hex()),

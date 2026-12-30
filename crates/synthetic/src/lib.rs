@@ -34,6 +34,7 @@ struct State {
     last_fence: i64,
     active: Option<Active>,
     receipts: BTreeMap<Digest, Signed<Receipt>>,
+    seals: BTreeMap<Digest, Signed<NeverStarted>>,
     authorized: Option<(String, Digest)>,
     observed: Digest,
 }
@@ -55,6 +56,7 @@ impl Controller {
             last_fence: 0,
             active: None,
             receipts: BTreeMap::new(),
+            seals: BTreeMap::new(),
             authorized: None,
             observed: snapshot.current.artifact,
         };
@@ -185,7 +187,10 @@ impl Executor for Controller {
         {
             return Err(Veto::Stopped);
         }
-        if a.fence != view.fence || a.fence <= self.state.last_fence {
+        if self.state.seals.contains_key(&a.intent)
+            || a.fence != view.fence
+            || a.fence <= self.state.last_fence
+        {
             return Err(Veto::Fence);
         }
         if self.state.active.is_some() {
@@ -271,5 +276,71 @@ impl Controller {
             .as_ref()
             .to_vec();
         Ok(Signed { body, signature })
+    }
+}
+
+impl Controller {
+    /// Serialize the terminal tombstone with starts. Never infer a refusal
+    /// from absence, expiry, an observed digest or a caller's execution view.
+    pub async fn seal(
+        &mut self,
+        request: &Signed<Seal>,
+        now: u32,
+    ) -> Result<Signed<NeverStarted>, Veto> {
+        let reservation = request.body;
+        let msg = canonical(&("seal-request-v1", reservation)).map_err(|_| Veto::Signature)?;
+        UnparsedPublicKey::new(&ED25519, &self.issuer)
+            .verify(&msg, &request.signature)
+            .map_err(|_| Veto::Signature)?;
+        if !self.journal.available {
+            return Err(Veto::Evidence);
+        }
+        if let Some(r) = self.state.seals.get(&reservation.intent) {
+            if r.body.reservation == reservation {
+                return Ok(r.clone());
+            }
+            return Err(Veto::Replay);
+        }
+        if self.state.receipts.contains_key(&reservation.intent) {
+            return Err(Veto::Replay);
+        }
+        let observed = self.state.control;
+        let slot = hash(&(
+            &self.snapshot.service.provider_id,
+            &self.snapshot.environment.provider_id,
+        ))
+        .map_err(|_| Veto::Drift)?;
+        if slot != reservation.slot
+            || self.state.active.is_some()
+            || reservation.fence <= self.state.last_fence
+        {
+            return Err(Veto::Fence);
+        }
+        if reservation.cancellation.is_some() {
+            if observed.paused || observed.epoch != reservation.epoch {
+                return Err(Veto::Stopped);
+            }
+        } else if observed.epoch <= reservation.epoch {
+            return Err(Veto::Stopped);
+        }
+        let body = NeverStarted {
+            reservation,
+            observed,
+            at: now,
+        };
+        let msg = canonical(&("never-started-v1", body)).map_err(|_| Veto::Signature)?;
+        let signature = self
+            .signer
+            .try_sign(&msg)
+            .map_err(|_| Veto::Signature)?
+            .as_ref()
+            .to_vec();
+        let receipt = Signed { body, signature };
+        let mut next = self.state.clone();
+        next.last_fence = reservation.fence;
+        next.seals.insert(reservation.intent, receipt.clone());
+        self.journal.append(&next, &self.signer).await?;
+        self.state = next;
+        Ok(receipt)
     }
 }

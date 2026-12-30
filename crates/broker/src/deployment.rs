@@ -337,48 +337,163 @@ impl Broker {
     }
 }
 
-impl Broker {
-    /// Cancellation owns a separate task and approval. Only an unstarted rollout may abort.
-    pub async fn cancel(&self, s: &Session, i: &Intent) -> Result<Phase> {
-        let Operation::Cancel {
-            service,
-            environment,
-            active,
-        } = i.operation()
+impl Simulation {
+    /// Cancellation is separately admitted, never inferred from a stale task.
+    pub async fn cancel(
+        &mut self,
+        b: &Broker,
+        s: &Session,
+        cancel: &Intent,
+        original: &Intent,
+    ) -> Result<Phase> {
+        let (
+            Operation::Cancel {
+                service,
+                environment,
+                active,
+            },
+            Operation::Deploy(plan),
+        ) = (cancel.operation(), original.operation())
         else {
-            return self.veto(i, Veto::State).await;
+            return b.veto(cancel, Veto::State).await;
         };
-        let (d, f) = self.dispatch(s, i).await?;
+        if *active != original.digest()?
+            || *service != plan.service
+            || *environment != plan.environment
+        {
+            return b.veto(cancel, Veto::Drift).await;
+        }
+        let (d, f) = b.dispatch(s, cancel).await?;
         if f.is_none() {
             return Err(Error::Refused(d));
         }
-        let mut tx = self.begin().await?;
-        let live = self.revalidate(&mut tx, i.task()).await?;
-        let slot = hash(&(&service.provider_id, &environment.provider_id))?.hex();
-        let aborted=live==Decision::Allow&&sqlx::query("UPDATE admissions SET active=0 WHERE slot=? AND intent=? AND active=1 AND EXISTS(SELECT 1 FROM rollouts WHERE intent=? AND phase='Approved')")
-        .bind(slot).bind(active.hex()).bind(active.hex()).execute(&mut *tx).await?.rows_affected()==1;
-        if aborted {
-            sqlx::query("UPDATE rollouts SET phase='Aborted' WHERE intent=?")
-                .bind(active.hex())
-                .execute(&mut *tx)
-                .await?;
-        }
-        self.event(
-            &mut tx,
-            Some(i),
-            "cancel",
-            if aborted {
-                Decision::Allow
-            } else {
-                Decision::Denied
-            },
+        self.seal(b, original, Some(cancel)).await
+    }
+
+    /// Explicit repair pass. An ordinary receipt lookup remains read-only.
+    pub async fn reconcile_stopped(&mut self, b: &Broker, i: &Intent) -> Result<Phase> {
+        self.seal(b, i, None).await
+    }
+
+    async fn seal(&mut self, b: &Broker, i: &Intent, cancel: Option<&Intent>) -> Result<Phase> {
+        let Operation::Deploy(p) = i.operation() else {
+            return b.veto(i, Veto::State).await;
+        };
+        let id = i.digest()?;
+        let slot = hash(&(&p.service.provider_id, &p.environment.provider_id))?;
+        // Audit the lookup before executor access. This pending event cannot
+        // change rollouts.phase, including on replay of a terminal seal.
+        b.phase(i, Phase::Unknown).await?;
+        let mut tx = b.begin().await?;
+        let row = sqlx::query(
+            "SELECT a.fence,r.phase,e.acknowledged,e.issuer FROM admissions a
+             JOIN rollouts r ON r.intent=a.intent JOIN executor_control e ON e.verifier=r.verifier
+             WHERE a.intent=? AND a.slot=? AND a.active=1 AND r.verifier=?",
         )
+        .bind(id.hex())
+        .bind(slot.hex())
+        .bind(&self.verifier)
+        .fetch_optional(&mut *tx)
         .await?;
-        tx.commit().await?;
-        if aborted {
-            Ok(Phase::Aborted)
-        } else {
-            Err(Error::Refused(Decision::Denied))
+        let Some(row) = row else {
+            tx.rollback().await?;
+            return b.veto(i, Veto::Replay).await;
+        };
+        let phase: String = row.try_get("phase")?;
+        let ack: u32 = row.try_get("acknowledged")?;
+        let issuer = Digest::parse(row.try_get("issuer")?)?;
+        if issuer != Digest::of(self.issuer.public_key().as_ref())
+            || !matches!(phase.as_str(), "Approved" | "Executing")
+        {
+            tx.rollback().await?;
+            return b.veto(i, Veto::State).await;
         }
+        if let Some(c) = cancel {
+            if phase != "Approved"
+                || b.revalidate(&mut tx, c.task()).await? != Decision::Allow
+                || b.now() >= c.binding().expires
+                || Broker::scope_status(&mut tx, c).await? != Decision::Allow
+            {
+                tx.rollback().await?;
+                return b.veto(c, Veto::State).await;
+            }
+        } else if ack <= i.task().epoch {
+            tx.rollback().await?;
+            return Ok(Phase::Unknown);
+        }
+        let body = Seal {
+            intent: id,
+            slot,
+            fence: row.try_get("fence")?,
+            epoch: i.task().epoch,
+            expires: i.binding().expires,
+            cancellation: cancel.map(Intent::digest).transpose()?,
+        };
+        let signature = self
+            .issuer
+            .try_sign(&canonical(&("seal-request-v1", body))?)
+            .map_err(|_| Error::Input)?
+            .as_ref()
+            .to_vec();
+        let proof = match self
+            .controller
+            .seal(&Signed { body, signature }, b.now())
+            .await
+        {
+            Ok(r) => r,
+            Err(v) => {
+                tx.rollback().await?;
+                return b.veto(i, v).await;
+            }
+        };
+        let observed = proof.body.observed;
+        if proof.body.reservation != body
+            || observed.broker != issuer
+            || observed.executor != Digest::of(&self.verifier)
+            || observed.epoch > ack
+            || (cancel.is_none() && observed.epoch <= body.epoch)
+            || (cancel.is_some() && (observed.paused || observed.epoch != body.epoch))
+            || UnparsedPublicKey::new(&ED25519, &self.verifier)
+                .verify(
+                    &canonical(&("never-started-v1", proof.body))?,
+                    &proof.signature,
+                )
+                .is_err()
+        {
+            tx.rollback().await?;
+            return b.veto(i, Veto::Signature).await;
+        }
+        // The same writer lock protects phase, pin, slot and audit. If the
+        // broker commit fails, the executor retains the original signed proof.
+        let changed = sqlx::query(
+            "UPDATE admissions SET active=0 WHERE active=1 AND intent=? AND slot=? AND fence=?",
+        )
+        .bind(id.hex())
+        .bind(slot.hex())
+        .bind(body.fence)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if changed != 1 {
+            tx.rollback().await?;
+            return b.veto(i, Veto::Fence).await;
+        }
+        sqlx::query("INSERT INTO seals(intent,proof) VALUES(?,?)")
+            .bind(id.hex())
+            .bind(canonical(&proof)?)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE rollouts SET phase='NeverStarted',receipt=? WHERE intent=?")
+            .bind(hash(&proof)?.hex())
+            .bind(id.hex())
+            .execute(&mut *tx)
+            .await?;
+        b.event(&mut tx, Some(i), "never_started", Decision::Allow)
+            .await?;
+        if let Some(c) = cancel {
+            b.event(&mut tx, Some(c), "cancel", Decision::Allow).await?;
+        }
+        tx.commit().await?;
+        Ok(Phase::Aborted)
     }
 }
