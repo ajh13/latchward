@@ -1,0 +1,20 @@
+[package]
+name = "latchward-broker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+latchward-core = { path = "../core" }
+cedar-policy = { version = "4.16", default-features = false }
+serde_json = "1"
+sqlx = {version = "0.9.1",default-features = false,features = ["runtime-tokio","sqlite-bundled"]}
+thiserror = "2"
+
+[dev-dependencies]
+tokio = {version = "1",features = ["rt","macros"]}
+tempfile = "3"
