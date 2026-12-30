@@ -15,6 +15,11 @@ serde_json = "1"
 sqlx = {version = "0.9.1",default-features = false,features = ["runtime-tokio","sqlite-bundled"]}
 thiserror = "2"
 
+rustls = {version="0.23.49",default-features=false,features=["aws_lc_rs","std"]}
+aws-lc-rs = "1.20"
+zeroize = "1"
+
 [dev-dependencies]
 tokio = {version = "1",features = ["rt","macros"]}
 tempfile = "3"
+rcgen = {version="0.14",default-features=false,features=["aws_lc_rs"]}

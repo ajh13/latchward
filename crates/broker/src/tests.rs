@@ -40,7 +40,7 @@ fn task() -> Task {
         target: repo(),
         verb: Verb::Issues,
         expires: 150,
-        budget: 2,
+        budget: 3,
     }
 }
 fn binding(n: u8) -> Binding {
@@ -79,6 +79,16 @@ async fn setup(rules: &str, enabled: bool) -> Fixture {
     let b = broker(&dir.path().join("state"), rules, clock.clone()).await;
     b.enroll_resource(&repo(), enabled).await.unwrap();
     b.grant(&grant()).await.unwrap();
+    sqlx::query("INSERT INTO agents VALUES(?, 'agent', 200,0,1)")
+        .bind(task().principal.sender.hex())
+        .execute(&b.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO tasks VALUES('seed','t',?,'g',1,1,150,3,0,1)")
+        .bind(task().principal.sender.hex())
+        .execute(&b.pool)
+        .await
+        .unwrap();
     Fixture { dir, clock, b }
 }
 async fn decision(b: &Broker, i: Intent, expected: Decision) {
@@ -238,4 +248,152 @@ async fn audit_failure_aborts_admission() {
         .await
         .unwrap();
     decision(&f.b, read(task(), 1), Decision::Allow).await;
+}
+
+async fn enrolled() -> (Fixture, Peer, Handle) {
+    let mut f = setup(PERMIT, true).await;
+    let n = AtomicU32::new(1);
+    f.b.ids = Arc::new(move || Ok(*Digest::of(&n.fetch_add(1, SeqCst).to_be_bytes()).bytes()));
+    let p = tls_fixture::peer();
+    f.b.enroll(&p, "worker", Tier::Enrolled, 200).await.unwrap();
+    f.b.grant(&Grant {
+        id: "worker-g".into(),
+        workload: "worker".into(),
+        ..grant()
+    })
+    .await
+    .unwrap();
+    let h = f.b.issue(&p, scope(&repo())).await.unwrap();
+    (f, p, h)
+}
+fn scope(target: &Inventory) -> Scope<'_> {
+    Scope {
+        grant: "worker-g",
+        target,
+        verb: Verb::Issues,
+        expires: 90,
+        budget: 1,
+    }
+}
+async fn refused<T>(b: &Broker, r: Result<T>, expected: Decision) {
+    assert!(matches!(r,Err(Error::Refused(d)) if d==expected));
+    let rows = b.timeline().await.unwrap();
+    let last = rows.last().unwrap();
+    assert_eq!(last["result"], format!("{expected:?}"));
+    assert_eq!(last["policy"], 2);
+    assert_eq!(last["version"], 1);
+}
+#[tokio::test]
+async fn wrong_cert() {
+    let (f, p, h) = enrolled().await;
+    let other = tls_fixture::peer();
+    f.b.enroll(&other, "another", Tier::Enrolled, 200)
+        .await
+        .unwrap();
+    refused(
+        &f.b,
+        f.b.authenticate(&other, &h, Verb::Issues, &repo()).await,
+        Decision::WrongSender,
+    )
+    .await;
+    let wire = h.wire();
+    let parsed = Handle::parse(&wire).unwrap();
+    f.b.authenticate(&p, &parsed, Verb::Issues, &repo())
+        .await
+        .unwrap();
+    assert_eq!(format!("{h:?}"), "[redacted]");
+    assert!(!format!("{:?}", f.b.timeline().await.unwrap()).contains(wire.as_str()));
+}
+#[tokio::test]
+async fn expired_task() {
+    let (f, p, h) = enrolled().await;
+    f.clock.store(90, SeqCst);
+    refused(
+        &f.b,
+        f.b.authenticate(&p, &h, Verb::Issues, &repo()).await,
+        Decision::Expired,
+    )
+    .await;
+}
+#[tokio::test]
+async fn revoked_task() {
+    let (f, p, h) = enrolled().await;
+    let s =
+        f.b.authenticate(&p, &h, Verb::Issues, &repo())
+            .await
+            .unwrap();
+    let mut bind = binding(1);
+    bind.expires = 89;
+    let i = Intent::new(
+        s.task().clone(),
+        Operation::Issues { repository: repo() },
+        bind,
+    )
+    .unwrap();
+    f.b.revoke_task(&s).await.unwrap();
+    refused(
+        &f.b,
+        f.b.authenticate(&p, &h, Verb::Issues, &repo()).await,
+        Decision::Revoked,
+    )
+    .await;
+    assert_eq!(f.b.dispatch(&s, &i).await.unwrap().0, Decision::Revoked);
+    assert_eq!(
+        f.b.timeline().await.unwrap().last().unwrap()["result"],
+        "Revoked"
+    );
+}
+#[tokio::test]
+async fn attenuation() {
+    let (f, p, h) = enrolled().await;
+    let r = repo();
+    for s in [
+        Scope {
+            budget: 3,
+            ..scope(&r)
+        },
+        Scope {
+            verb: Verb::Pull,
+            ..scope(&r)
+        },
+    ] {
+        refused(&f.b, f.b.issue(&p, s).await, Decision::NotGranted).await;
+    }
+    refused(
+        &f.b,
+        f.b.issue(
+            &p,
+            Scope {
+                expires: 101,
+                ..scope(&r)
+            },
+        )
+        .await,
+        Decision::Expired,
+    )
+    .await;
+    refused(
+        &f.b,
+        f.b.authenticate(&p, &h, Verb::Pull, &r).await,
+        Decision::NotGranted,
+    )
+    .await;
+    let s = f.b.authenticate(&p, &h, Verb::Issues, &r).await.unwrap();
+    let mut bind = binding(4);
+    bind.expires = 89;
+    let i = Intent::new(
+        s.task().clone(),
+        Operation::Issues {
+            repository: r.clone(),
+        },
+        bind,
+    )
+    .unwrap();
+    assert_eq!(f.b.dispatch(&s, &i).await.unwrap().0, Decision::Allow);
+    refused(
+        &f.b,
+        f.b.authenticate(&p, &h, Verb::Issues, &r).await,
+        Decision::NotGranted,
+    )
+    .await;
 }
