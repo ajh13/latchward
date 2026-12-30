@@ -57,3 +57,4 @@ These are open decisions. D13 still governs the fixture-only implementation.
 - [D14 · Which revision may run?](decisions/0014-revision-authority.md)
 - [D15 · When may staging update without a prompt?](decisions/0015-staging-grant.md)
 - [D16 · What happens to the incumbent broker?](decisions/0016-broker-transition.md)
+- [D17 · Reclaiming a reservation after STOP](decisions/0017-stop-reconciliation.md)
