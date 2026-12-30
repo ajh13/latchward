@@ -22,6 +22,7 @@ impl Simulation {
         signer: Ed25519KeyPair,
         issuer: Ed25519KeyPair,
     ) -> Result<Self> {
+        let mut tx = b.executor_tx(None).await?;
         let controller = Controller::with_identity(
             snapshot,
             issuer.public_key().as_ref().to_vec(),
@@ -31,7 +32,6 @@ impl Simulation {
         .await
         .map_err(|_| Error::Input)?;
         let verifier = controller.verifier();
-        let mut tx = b.begin().await?;
         // Only an initial fixture generation may enroll. No automatic replacement.
         let bound = sqlx::query(
             "INSERT OR IGNORE INTO executor_control(id,verifier,issuer,target_paused,acknowledged)
@@ -85,7 +85,7 @@ impl Simulation {
         }
         let verifier = signer.public_key().as_ref().to_vec();
         let broker = issuer.public_key().as_ref().to_vec();
-        let mut tx = b.begin().await?;
+        let mut tx = b.executor_tx(Some(i)).await?;
         let floor: Option<u32> = sqlx::query_scalar(
             "SELECT e.acknowledged FROM executor_control e JOIN rollouts r ON r.verifier=e.verifier
              JOIN admissions a ON a.intent=r.intent
@@ -157,7 +157,7 @@ impl Simulation {
         b.phase(i, Phase::Executing).await?;
         // Hold the serialized control view through the bounded local journal commit.
         // Lock order is broker then executor. No network access.
-        let mut tx = b.begin().await?;
+        let mut tx = b.executor_tx(Some(i)).await?;
         let id = i.digest()?.hex();
         let (paused, epoch): (bool, u32) = sqlx::query_as("SELECT paused,epoch FROM control")
             .fetch_one(&mut *tx)
@@ -224,11 +224,13 @@ impl Simulation {
     ) -> Result<Phase> {
         let id = i.digest()?;
         b.phase(i, Phase::Verifying).await?;
-        match self
+        let tx = b.executor_tx(Some(i)).await?;
+        let outcome = self
             .controller
             .verify_health(id, b.now(), healthy, rollback)
-            .await
-        {
+            .await;
+        tx.commit().await?;
+        match outcome {
             Ok(r) => b.accept(i, &r).await,
             Err(v) => b.veto(i, v).await,
         }
@@ -236,10 +238,14 @@ impl Simulation {
     pub async fn reconcile(&self, b: &Broker, i: &Intent) -> Result<Phase> {
         let id = i.digest()?;
         b.phase(i, Phase::Unknown).await?;
-        let Some(r) = self.controller.receipt(id) else {
+        let tx = b.executor_tx(Some(i)).await?;
+        let receipt = self.controller.receipt(id);
+        let observed = self.controller.observed();
+        tx.commit().await?;
+        let Some(r) = receipt else {
             return Ok(Phase::Unknown);
         };
-        if r.body.phase == Phase::Verifying || r.body.observed != self.controller.observed() {
+        if r.body.phase == Phase::Verifying || r.body.observed != observed {
             return Ok(Phase::Unknown);
         }
         let phase = b.accept(i, r).await?;
@@ -318,7 +324,7 @@ impl Broker {
     }
     pub(super) async fn accept(&self, i: &Intent, r: &Signed<Receipt>) -> Result<Phase> {
         let id = i.digest()?;
-        let mut tx = self.begin().await?;
+        let mut tx = self.executor_tx(Some(i)).await?;
         let row:Option<(i64,Vec<u8>,String)>=sqlx::query_as("SELECT a.fence,r.verifier,r.phase FROM admissions a JOIN rollouts r ON a.intent=r.intent WHERE a.intent=? AND a.active=1").bind(id.hex()).fetch_optional(&mut *tx).await?;
         let Some((fence, key, prior)) = row else {
             tx.rollback().await?;
@@ -455,7 +461,7 @@ impl Simulation {
         // Audit the lookup before executor access. This pending event cannot
         // change rollouts.phase, including on replay of a terminal seal.
         b.phase(i, Phase::Unknown).await?;
-        let mut tx = b.begin().await?;
+        let mut tx = b.executor_tx(Some(i)).await?;
         let row = sqlx::query(
             "SELECT a.fence,r.phase,e.acknowledged,e.issuer FROM admissions a
              JOIN rollouts r ON r.intent=a.intent JOIN executor_control e ON e.verifier=r.verifier

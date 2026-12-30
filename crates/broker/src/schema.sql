@@ -60,3 +60,6 @@ CREATE TABLE IF NOT EXISTS executor_control (
 CREATE TABLE IF NOT EXISTS seals (
     intent TEXT PRIMARY KEY REFERENCES admissions(intent), proof BLOB NOT NULL
 );
+-- The single-generation fixture never prunes loss events, even on audit restore.
+CREATE INDEX IF NOT EXISTS executor_losses ON audit(seq)
+    WHERE json_extract(event,'$.kind')='executor_lost';

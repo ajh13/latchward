@@ -143,3 +143,34 @@ Only public fixture labels reproduce the two test identities. The parent
 retains each checkpoint out of band. This experiment assumes successful
 checkpoint handoff and an intact broker database. It does not exercise
 power loss, independent backup restore or a crash at every instruction.
+
+### Permanent executor loss · quarantine boundary
+
+A failed read is insufficient to declare loss. Only a trusted local fixture
+report for the pinned broker and executor pair can record permanent loss.
+The evidence digest identifies the synthetic incident. It proves neither
+credential revocation nor operator consent. There is no agent or HTTP input.
+
+Use the immutable security event as the quarantine record, including on
+restore of a verified audit suffix. With one bound generation, any such
+event locks the whole fixture. Advance STOP under the same writer lock and
+report requested. An old acknowledgement, intact-looking database or late
+terminal proof cannot restore continuity. Preserve unresolved reservations
+and prior phase evidence. Without an executor fence a delayed ticket may
+still win at the old executor. Local quarantine cannot prove NeverStarted.
+
+Replacement stays disabled pending separate proof of revocation and audited
+operator attestation. A replacement must never inherit old authority or
+resolve historical Unknown. A broker with no surviving store requires
+fresh enrollment and grants. An unwitnessed tail remains outside this test.
+
+### Loss during a resume handoff
+
+Commit the handoff audit before executor access. Reacquire the broker
+writer after signing, reject a lost generation or superseded command,
+and keep that writer through local fence delivery and acknowledgement.
+If loss commits first, the pending resume cannot reach the executor.
+If delivery wins, the executor may resume before loss commits. Loss then
+advances the epoch and leaves STOP requested. This does not retract a
+previously applied resume or prove the unavailable executor is paused.
+As with seal, restructure this bounded local transaction before any RPC.

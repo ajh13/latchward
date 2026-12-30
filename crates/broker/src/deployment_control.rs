@@ -5,6 +5,7 @@ use aws_lc_rs::signature::{ED25519, KeyPair, UnparsedPublicKey};
 
 pub(super) enum ControlRequest {
     Stop,
+    ExecutorLoss,
     Resume,
     Restore { retained_epoch: u32 },
 }
@@ -29,7 +30,66 @@ fn verified(body: EpochFence, key: &[u8], signature: &[u8]) -> Result<bool> {
 }
 
 impl Broker {
+    // There is only one generation in this fixture. Never allow a fresh
+    // binding or trust a returning generation after a recorded loss.
+    async fn executor_lost(db: &mut Db) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM audit WHERE json_extract(event,'$.kind')='executor_lost')",
+        )
+        .fetch_one(db)
+        .await?)
+    }
+
+    pub(super) async fn executor_tx(
+        &self,
+        i: Option<&Intent>,
+    ) -> Result<Transaction<'static, Sqlite>> {
+        let mut tx = self.begin().await?;
+        if Self::executor_lost(&mut tx).await? {
+            self.event(&mut tx, i, "executor_quarantined", Decision::Denied)
+                .await?;
+            tx.commit().await?;
+            return Err(Error::Refused(Decision::Denied));
+        }
+        Ok(tx)
+    }
+
+    /// Trusted synthetic incident input only. No revocation, replacement or slot release.
+    pub async fn record_executor_loss(&self, expected: Digest, evidence: Digest) -> Result<()> {
+        let mut tx = self.executor_tx(None).await?;
+        let pair: Option<(String, Vec<u8>)> =
+            sqlx::query_as("SELECT issuer,verifier FROM executor_control WHERE id=1")
+                .fetch_optional(&mut *tx)
+                .await?;
+        let bound = pair
+            .map(|(issuer, key)| generation(Digest::parse(&issuer)?, &key))
+            .transpose()?;
+        if bound != Some(expected) {
+            self.event(&mut tx, None, "loss_rejected", Decision::Denied)
+                .await?;
+            tx.commit().await?;
+            return Err(Error::Refused(Decision::Denied));
+        }
+        Self::request_control(&mut tx, ControlRequest::ExecutorLoss).await?;
+        let epoch: u32 = sqlx::query_scalar("SELECT epoch FROM control")
+            .fetch_one(&mut *tx)
+            .await?;
+        self.append(
+            &mut tx,
+            serde_json::json!({
+                "kind":"executor_lost", "generation":expected, "evidence":evidence,
+                "epoch":epoch, "policy":self.policy.revision, "result":"Unknown", "at":self.now()
+            }),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub(crate) async fn control_status(db: &mut Db) -> Result<ControlStatus> {
+        if Self::executor_lost(db).await? {
+            return Ok(ControlStatus::Requested);
+        }
         let row = sqlx::query(
             "SELECT paused,epoch,target_paused,acknowledged,issuer,verifier,receipt,
              EXISTS(SELECT 1 FROM rollouts) AS history
@@ -72,6 +132,8 @@ impl Broker {
         let (pause, floor) = match request {
             // Restore must advance even if the restored snapshot looked stopped.
             ControlRequest::Restore { retained_epoch } => (true, retained_epoch),
+            // Invalidate even an effective ack or outstanding resume for the lost identity.
+            ControlRequest::ExecutorLoss => (true, 0),
             ControlRequest::Stop => {
                 if matches!(Self::control_status(db).await?, ControlStatus::Effective) {
                     return Ok(Decision::Allow);
@@ -109,10 +171,35 @@ impl Broker {
     }
 }
 
+fn generation(issuer: Digest, verifier: &[u8]) -> Result<Digest> {
+    Ok(hash(&(
+        "executor-generation-v1",
+        issuer,
+        Digest::of(verifier),
+    ))?)
+}
+
+pub(super) struct Handoff {
+    key: Vec<u8>,
+    command: Signed<EpochFence>,
+}
+
 impl Simulation {
+    pub fn generation(&self) -> Result<Digest> {
+        generation(
+            Digest::of(self.issuer.public_key().as_ref()),
+            &self.controller.verifier(),
+        )
+    }
+
     /// Fixture delivery step. Loss of either commit never opens the broker.
     pub async fn sync_control(&mut self, b: &Broker) -> Result<()> {
-        let mut tx = b.begin().await?;
+        let pending = self.prepare_control(b).await?;
+        self.deliver_control(b, pending).await
+    }
+
+    pub(super) async fn prepare_control(&self, b: &Broker) -> Result<Handoff> {
+        let mut tx = b.executor_tx(None).await?;
         let (epoch, paused, key): (u32, bool, Vec<u8>) = sqlx::query_as(
             "SELECT epoch,target_paused,verifier FROM control JOIN executor_control USING(id)",
         )
@@ -133,10 +220,32 @@ impl Simulation {
             .map_err(|_| Error::Input)?
             .as_ref()
             .to_vec();
-        let response = self.controller.fence(&Signed { body, signature }).await;
-        let mut tx = b.begin().await?;
+        Ok(Handoff {
+            key,
+            command: Signed { body, signature },
+        })
+    }
+
+    pub(super) async fn deliver_control(&mut self, b: &Broker, pending: Handoff) -> Result<()> {
+        let Handoff { key, command } = pending;
+        let body = command.body;
+        let EpochFence { epoch, paused, .. } = body;
+        // Audit and signing are complete. Serialize the bounded local fence
+        // with loss and STOP through ack commit. Never hold this across RPC.
+        let mut tx = b.executor_tx(None).await?;
+        let current: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM control JOIN executor_control USING(id)
+             WHERE epoch=? AND target_paused=? AND issuer=? AND verifier=?)",
+        )
+        .bind(epoch)
+        .bind(paused)
+        .bind(body.broker.hex())
+        .bind(&key)
+        .fetch_one(&mut *tx)
+        .await?;
         let mut accepted = false;
-        if let Ok(r) = response
+        if current
+            && let Ok(r) = self.controller.fence(&command).await
             && r.body == body
             && verified(body, &key, &r.signature)?
         {

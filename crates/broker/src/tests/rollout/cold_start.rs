@@ -2,7 +2,7 @@ use super::*;
 use aws_lc_rs::signature::Ed25519KeyPair;
 
 // Public deterministic test label, confined to the fixture test binary.
-fn identity() -> Ed25519KeyPair {
+pub(super) fn identity() -> Ed25519KeyPair {
     Ed25519KeyPair::from_seed_unchecked(Digest::of(b"public D17 test executor").bytes()).unwrap()
 }
 
