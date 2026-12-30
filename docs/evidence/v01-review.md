@@ -52,3 +52,13 @@ existing authenticated journal. Reject replay with an audited denial.
 when persistence fails. This exercise retains the synthetic signer and
 expected head outside the database. It cannot establish recovery after
 identity loss, independent backup rollback or physical disk failure.
+
+## D17 implementation evidence · STOP handshake
+
+A broker pause alone cannot prove that an already delivered ticket is inert.
+`requested_until_durable_epoch` drops the acknowledgement after the
+executor commit. A stale execution view must fail at the controller even
+after reopening the journal. The broker must display requested until the
+exact signed acknowledgement is durably recorded. In this fixture a pinned
+issuer/verifier pair identifies one generation. Changing generation is
+disabled. No provider handoff guarantee follows from this test.

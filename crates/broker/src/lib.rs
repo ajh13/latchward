@@ -3,6 +3,7 @@ pub mod approval;
 mod audit;
 pub use audit::inspect;
 pub mod deployment;
+mod deployment_control;
 pub mod github;
 mod identity;
 pub use identity::{Handle, Peer, Scope, Session};
@@ -181,18 +182,13 @@ impl Broker {
     }
     async fn pause(&self, paused: bool) -> Result<()> {
         let mut tx = self.begin().await?;
-        sqlx::query("UPDATE control SET paused=?,epoch=epoch+1")
-            .bind(paused)
-            .execute(&mut *tx)
+        let d = Self::request_control(&mut tx, paused).await?;
+        self.event(&mut tx, None, if paused { "stop" } else { "resume" }, d)
             .await?;
-        self.event(
-            &mut tx,
-            None,
-            if paused { "stop" } else { "resume" },
-            Decision::Allow,
-        )
-        .await?;
         tx.commit().await?;
+        if d == Decision::Stopped {
+            return Err(Error::Refused(d));
+        }
         Ok(())
     }
     async fn inventory_status(db: &mut Db, resource: &Inventory) -> Result<Decision> {
@@ -338,6 +334,16 @@ impl Broker {
         }
         if matches!(i.operation(), Operation::Deploy(_)) && verifier.is_none() {
             d = Decision::Disabled
+        }
+        if let Some(key) = verifier
+            && !sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM executor_control WHERE verifier=?)",
+            )
+            .bind(key)
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            d = Decision::Denied;
         }
         let mut fence = None;
         if d == Decision::Allow {

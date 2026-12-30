@@ -50,7 +50,7 @@ pub(super) async fn lab() -> Lab {
     f.b.enroll_resource(&snap.environment, true).await.unwrap();
     f.b.bind_service(&snap).await.unwrap();
     let session = right(&f.b, &peer, Verb::Deploy).await;
-    let sim = Simulation::new(snap, &f.dir.path().join("executor.db"))
+    let sim = Simulation::new(&f.b, snap, &f.dir.path().join("executor.db"))
         .await
         .unwrap();
     Lab {
@@ -147,6 +147,8 @@ async fn health_rollback() {
     let mut l = lab().await;
     let (i, _) = l.start().await;
     l.b.stop().await.unwrap();
+    l.sim.sync_control(&l.b).await.unwrap();
+    l.sim.controller.restart().await.unwrap();
     assert_eq!(
         l.sim.health(&l.b, &i, false, old()).await.unwrap(),
         Phase::RolledBack
@@ -336,7 +338,9 @@ async fn executor_stop() {
         Decision::Stopped,
     )
     .await;
+    l.sim.sync_control(&l.b).await.unwrap();
     l.b.resume().await.unwrap();
+    l.sim.sync_control(&l.b).await.unwrap();
     let r = l.sim.execute(&l.b, &i, &a).await;
     l.denied(r, "executor_stop").await;
     assert_eq!(l.sim.controller.executions(), 0);
@@ -348,7 +352,9 @@ async fn stop_veto_without_receipt_remains_fenced() {
     let first = l.plan(1);
     let ticket = l.ticket(&first).await;
     l.b.stop().await.unwrap();
+    l.sim.sync_control(&l.b).await.unwrap();
     l.b.resume().await.unwrap();
+    l.sim.sync_control(&l.b).await.unwrap();
     let result = l.sim.execute(&l.b, &first, &ticket).await;
     l.denied(result, "executor_stop").await;
     assert_eq!(l.sim.controller.executions(), 0);
@@ -667,6 +673,106 @@ async fn damaged_history_cannot_release_from_cache() {
     );
     assert!(
         sqlx::query_scalar::<_, bool>("SELECT active FROM admissions")
+            .fetch_one(&l.b.pool)
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn requested_until_durable_epoch() {
+    let mut l = lab().await;
+    let i = l.plan(1);
+    let ticket = l.ticket(&i).await;
+    let (r, _) = review(l.b.clone(), i.clone());
+    l.b.stop().await.unwrap();
+    assert_eq!(r.summary().await.unwrap()["control"], "STOP requested");
+    assert!(matches!(
+        l.b.resume().await,
+        Err(Error::Refused(Decision::Stopped))
+    ));
+    assert_eq!(
+        l.b.timeline().await.unwrap().last().unwrap()["result"],
+        "Stopped"
+    );
+    sqlx::raw_sql("CREATE TRIGGER loss BEFORE UPDATE ON executor_control BEGIN SELECT RAISE(ABORT,'lost'); END;").execute(&l.b.pool).await.unwrap();
+    assert!(matches!(
+        l.sim.sync_control(&l.b).await,
+        Err(Error::Storage)
+    ));
+    l.sim.controller.restart().await.unwrap();
+    assert_eq!(r.summary().await.unwrap()["control"], "STOP requested");
+    let stale = ExecutionView {
+        now: 10,
+        epoch: ticket.body.epoch,
+        paused: false,
+        fence: ticket.body.fence,
+    };
+    assert!(matches!(
+        l.sim.controller.execute(&i, &ticket, stale).await,
+        Err(Veto::Stopped)
+    ));
+    let result = l.sim.execute(&l.b, &i, &ticket).await;
+    l.denied(result, "executor_stop").await;
+    sqlx::query("DROP TRIGGER loss")
+        .execute(&l.b.pool)
+        .await
+        .unwrap();
+    l.sim.sync_control(&l.b).await.unwrap();
+    assert_eq!(r.summary().await.unwrap()["control"], "STOP effective");
+    l.b.resume().await.unwrap();
+    assert_eq!(r.summary().await.unwrap()["control"], "Resume requested");
+    l.sim.sync_control(&l.b).await.unwrap();
+    assert_eq!(r.summary().await.unwrap()["control"], "Running");
+    assert_eq!(l.sim.controller.executions(), 0);
+}
+
+#[tokio::test]
+async fn forged_stop_ack_cannot_enable_resume() {
+    let mut l = lab().await;
+    let i = l.plan(1);
+    let (r, _) = review(l.b.clone(), i);
+    l.b.stop().await.unwrap();
+    l.sim.sync_control(&l.b).await.unwrap();
+    sqlx::query("UPDATE executor_control SET receipt=zeroblob(64)")
+        .execute(&l.b.pool)
+        .await
+        .unwrap();
+    assert_eq!(r.summary().await.unwrap()["control"], "STOP requested");
+    assert!(matches!(
+        l.b.resume().await,
+        Err(Error::Refused(Decision::Stopped))
+    ));
+    assert_eq!(
+        l.b.timeline().await.unwrap().last().unwrap()["result"],
+        "Stopped"
+    );
+    assert_eq!(l.sim.controller.executions(), 0);
+}
+
+#[tokio::test]
+async fn stale_broker_epoch_rejected_after_executor_restart() {
+    let mut l = lab().await;
+    l.b.stop().await.unwrap();
+    l.sim.sync_control(&l.b).await.unwrap();
+    l.sim.controller.restart().await.unwrap();
+    sqlx::query("UPDATE control SET epoch=1")
+        .execute(&l.b.pool)
+        .await
+        .unwrap();
+    let result = l.sim.sync_control(&l.b).await;
+    assert!(matches!(result, Err(Error::Refused(Decision::Denied))));
+    // A control exchange is scoped to the executor generation, with no task grant.
+    let log = l.b.timeline().await.unwrap();
+    let event = log.last().unwrap();
+    assert_eq!(event["kind"], "epoch_rejected");
+    assert_eq!(event["result"], "Denied");
+    assert_eq!(event["epoch"], 1);
+    assert_eq!(event["policy"], 2);
+    assert!(event.get("grant").is_none());
+    assert_eq!(l.sim.controller.executions(), 0);
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT paused FROM control")
             .fetch_one(&l.b.pool)
             .await
             .unwrap()

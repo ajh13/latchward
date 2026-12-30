@@ -438,3 +438,12 @@ pub trait Executor {
     ) -> impl Future<Output = Result<Signed<Receipt>, Veto>> + Send;
     fn receipt(&self, id: Digest) -> Option<&Signed<Receipt>>;
 }
+
+/// A fixture generation is pinned to one broker/executor identity pair.
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EpochFence {
+    pub broker: Digest,
+    pub executor: Digest,
+    pub epoch: u32,
+    pub paused: bool,
+}

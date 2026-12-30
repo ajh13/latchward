@@ -1,6 +1,6 @@
 <script lang="ts">
   import {onMount} from 'svelte'
-  type Summary = {hash:string, status:string, lane:string, target:string, action:string,
+  type Summary = {control:string, hash:string, status:string, lane:string, target:string, action:string,
     fields:[string,string][], expires:number, details:unknown}
   let item = $state<Summary>()
   let busy = $state(false)
@@ -21,8 +21,13 @@
       const publicKey=PublicKeyCredential.parseRequestOptionsFromJSON(options.publicKey)
       const credential=await navigator.credentials.get({publicKey}) as PublicKeyCredential
       const result=await post('/finish',{...request,credential:credential.toJSON()})
-      message=result.status
-      item.status=result.status
+      if(action==='approve'){
+        message=result.status
+        item.status=result.status
+      } else {
+        item=await post('/review',{})
+        message=result.status==='Stopped'?'Resume blocked until STOP is confirmed.':''
+      }
     } catch {message='No confirmation received. Reload to check status.'}
     finally {busy=false}
   }
@@ -30,7 +35,7 @@
 <main>
   <header><strong>Latchward</strong><span>Private review</span></header>
   {#if item}
-    <aside>{item.lane} · {item.status}</aside>
+    <aside>{item.lane} · {item.status} · {item.control}</aside>
     <h1>{item.action}</h1>
     <h2>{item.target}</h2>
     <dl>
@@ -46,7 +51,7 @@
     <button disabled={busy||item.status!=='Pending'||(item.lane==='Red'&&confirm!==item.target)} onclick={()=>decide('approve')}>Approve with passkey</button>
     <footer>
       <button disabled={busy} onclick={()=>decide('stop')}>STOP</button>
-      <button disabled={busy} onclick={()=>decide('resume')}>Resume</button>
+      <button disabled={busy || !['Broker paused','STOP effective'].includes(item.control)} onclick={()=>decide('resume')}>Resume</button>
     </footer>
   {/if}
   <p role="status">{message}</p>

@@ -149,6 +149,9 @@ impl Broker {
             .bind(high)
             .execute(&mut *tx)
             .await?;
+        sqlx::query("UPDATE executor_control SET target_paused=1, receipt=NULL")
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("UPDATE grants SET active=0")
             .execute(&mut *tx)
             .await?;

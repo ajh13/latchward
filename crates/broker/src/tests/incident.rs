@@ -22,9 +22,10 @@ async fn compromised_agent() {
     let attempted=rpc(&c,"tools/call",json!({"name":"pull_request.create","arguments":{"repo":"repo","head":"fix","base":"main","title":"untrusted-title","key":"attempt"}})).await;
     assert_eq!(attempted["structuredContent"]["status"], "NotGranted");
     let snap = rollout::snapshot();
-    let simulated = deployment::Simulation::new(snap.clone(), &f.dir.path().join("executor.db"))
-        .await
-        .unwrap();
+    let simulated =
+        deployment::Simulation::new(&b, snap.clone(), &f.dir.path().join("executor.db"))
+            .await
+            .unwrap();
     refused(
         &b,
         b.authenticate(&p, &forwarded, Verb::Deploy, &snap.service)
