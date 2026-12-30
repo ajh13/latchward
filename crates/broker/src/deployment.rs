@@ -381,6 +381,8 @@ impl Simulation {
         };
         let id = i.digest()?;
         let slot = hash(&(&p.service.provider_id, &p.environment.provider_id))?;
+        // Audit the lookup before executor access. This pending event cannot
+        // change rollouts.phase, including on replay of a terminal seal.
         b.phase(i, Phase::Unknown).await?;
         let mut tx = b.begin().await?;
         let row = sqlx::query(

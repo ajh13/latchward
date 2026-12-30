@@ -87,3 +87,19 @@ Inject lost broker audit after executor seal, restart, repeat the lookup and
 verify that the next slot remains protected against delayed proof. Expiry
 alone and a missing receipt remain Unknown. Recovery scheduling and manual
 attestation are separate work.
+
+### Seal lookup and liveness
+
+`phase(Unknown)` records a pending lookup in the audit log before access.
+It never writes the rollout phase. A stale lookup can append an audited
+replay denial but cannot replace the terminal NeverStarted row, receipt or
+proof. `stale_reconcile_preserves_never_started` checks all three.
+`approved_then_effective_stop_seals_without_cancel` covers a ticket that
+never reached dispatch. A newer acknowledged STOP permits reconciliation
+without a cancellation task.
+
+The fixture executor serializes one active operation. While another
+reservation is active it refuses to issue a new seal, even for a different
+slot. The waiting reservation stays fenced until the active operation
+finishes or is reconciled and a repair pass obtains the proof. There is no
+guaranteed wait bound or timeout release.

@@ -950,3 +950,92 @@ async fn unresolved_reservation_blocks_new_approval() {
     .await;
     assert_eq!(l.sim.controller.executions(), 0);
 }
+
+#[tokio::test]
+async fn approved_then_effective_stop_seals_without_cancel() {
+    let mut l = lab().await;
+    l.sim.controller.snapshot.restart = true;
+    let i = l.plan(1);
+    approve(l.b.clone(), &i).await;
+    let ticket = l.ticket(&i).await;
+    let id = i.digest().unwrap();
+    let phase: String = sqlx::query_scalar("SELECT phase FROM rollouts WHERE intent=?")
+        .bind(id.hex())
+        .fetch_one(&l.b.pool)
+        .await
+        .unwrap();
+    assert_eq!(phase, "Approved");
+    l.b.stop().await.unwrap();
+    assert_eq!(
+        l.sim.reconcile_stopped(&l.b, &i).await.unwrap(),
+        Phase::Unknown
+    );
+    l.sim.sync_control(&l.b).await.unwrap();
+    let (review, _) = review(l.b.clone(), i.clone());
+    assert_eq!(review.summary().await.unwrap()["control"], "STOP effective");
+    assert_eq!(
+        l.sim.reconcile_stopped(&l.b, &i).await.unwrap(),
+        Phase::Aborted
+    );
+    let bytes: Vec<u8> = sqlx::query_scalar("SELECT proof FROM seals WHERE intent=?")
+        .bind(id.hex())
+        .fetch_one(&l.b.pool)
+        .await
+        .unwrap();
+    let proof: Signed<NeverStarted> = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(proof.body.reservation.intent, id);
+    assert_eq!(proof.body.reservation.fence, ticket.body.fence);
+    assert_eq!(proof.body.reservation.cancellation, None);
+    assert!(proof.body.observed.paused);
+    assert!(proof.body.observed.epoch > ticket.body.epoch);
+    let events = l.b.timeline().await.unwrap();
+    assert_eq!(events.last().unwrap()["kind"], "never_started");
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e["kind"].as_str(), Some("cancel" | "executing")))
+    );
+    assert_eq!(l.sim.controller.executions(), 0);
+}
+
+#[tokio::test]
+async fn stale_reconcile_preserves_never_started() {
+    let mut l = lab().await;
+    let i = l.plan(1);
+    let ticket = l.ticket(&i).await;
+    l.b.stop().await.unwrap();
+    l.sim.sync_control(&l.b).await.unwrap();
+    assert_eq!(
+        l.sim.reconcile_stopped(&l.b, &i).await.unwrap(),
+        Phase::Aborted
+    );
+    let read_terminal = || async {
+        sqlx::query_as::<_, (String, String, Vec<u8>, bool)>(
+            "SELECT r.phase,r.receipt,s.proof,a.active FROM rollouts r
+             JOIN seals s USING(intent) JOIN admissions a USING(intent) WHERE a.intent=?",
+        )
+        .bind(ticket.body.intent.hex())
+        .fetch_one(&l.b.pool)
+        .await
+        .unwrap()
+    };
+    let terminal = read_terminal().await;
+    assert_eq!(terminal.0, "NeverStarted");
+    assert!(!terminal.3);
+    let stale = l.sim.reconcile_stopped(&l.b, &i).await;
+    l.denied(stale, "replay").await;
+    assert_eq!(read_terminal().await, terminal);
+    let events = l.b.timeline().await.unwrap();
+    let attempt = &events[events.len() - 2];
+    assert_eq!(attempt["kind"], "unknown");
+    assert_eq!(attempt["result"], "Pending");
+    assert_eq!(attempt["receipt"], terminal.1);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["kind"] == "never_started")
+            .count(),
+        1
+    );
+    assert_eq!(l.sim.controller.executions(), 0);
+}
