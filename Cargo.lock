@@ -1726,6 +1726,7 @@ dependencies = [
  "latchward-core",
  "latchward-github",
  "latchward-mcp",
+ "latchward-synthetic",
  "rcgen",
  "rustls",
  "serde",
@@ -1770,6 +1771,15 @@ dependencies = [
  "rmcp",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "latchward-synthetic"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "latchward-core",
+ "serde",
 ]
 
 [[package]]

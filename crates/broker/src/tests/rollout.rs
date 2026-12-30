@@ -1,0 +1,532 @@
+use super::*;
+use deployment::Simulation;
+use latchward_synthetic::{Evidence, Snapshot};
+
+pub(super) struct Lab {
+    pub b: Arc<Broker>,
+    pub sim: Simulation,
+    pub session: Session,
+    pub peer: Peer,
+    pub clock: Arc<AtomicU32>,
+    pub dir: tempfile::TempDir,
+}
+fn target(s: &str) -> Inventory {
+    Inventory {
+        name: s.into(),
+        provider_id: format!("id-{s}"),
+        generation: 1,
+    }
+}
+pub(super) fn snapshot() -> Snapshot {
+    let current = Revision {
+        artifact: Digest::of(b"previous"),
+        config: Configuration {
+            hash: Digest::of(b"settings"),
+            secrets: Default::default(),
+            mounts: Default::default(),
+            routes: Default::default(),
+            ports: Default::default(),
+        },
+        data: Data {
+            volumes: Default::default(),
+            migration: Migration::None,
+        },
+    };
+    let candidate = Revision {
+        artifact: Digest::of(b"built"),
+        ..current.clone()
+    };
+    let commit = "a".repeat(40);
+    Snapshot {
+        source: Source {
+            repository: repo(),
+            commit: commit.clone(),
+            pr_head: "b".repeat(40),
+        },
+        service: target("worker-service"),
+        environment: target("test"),
+        interruption: 1,
+        restart: false,
+        evidence: Evidence {
+            artifact: candidate.artifact,
+            commit,
+            ci_passed: true,
+            backup_until: 100,
+            rehearsed: true,
+            plan_version: "synthetic-1".into(),
+            checks: 3,
+            soak: 5,
+        },
+        current,
+        candidate,
+    }
+}
+async fn right(b: &Broker, p: &Peer, verb: Verb) -> Session {
+    let id = format!("{verb:?}");
+    let r = target("worker-service");
+    b.grant(&Grant {
+        id: id.clone(),
+        version: 1,
+        workload: "worker".into(),
+        target: r.clone(),
+        verb,
+        automatic: [Effect::Image].into(),
+        start: 1,
+        end: 95,
+        expires: 100,
+        budget: 10,
+        per_minute: 10,
+    })
+    .await
+    .unwrap();
+    let h = b
+        .issue(
+            p,
+            Scope {
+                grant: &id,
+                target: &r,
+                verb,
+                expires: 90,
+                budget: 10,
+            },
+        )
+        .await
+        .unwrap();
+    b.authenticate(p, &h, verb, &r).await.unwrap()
+}
+pub(super) async fn lab() -> Lab {
+    let (f, peer, _) = enrolled().await;
+    let snap = snapshot();
+    f.b.enroll_resource(&snap.service, true).await.unwrap();
+    f.b.enroll_resource(&snap.environment, true).await.unwrap();
+    f.b.bind_service(&snap).await.unwrap();
+    let session = right(&f.b, &peer, Verb::Deploy).await;
+    let sim = Simulation::new(snap).unwrap();
+    Lab {
+        b: Arc::new(f.b),
+        peer,
+        session,
+        sim,
+        clock: f.clock,
+        dir: f.dir,
+    }
+}
+impl Lab {
+    pub fn plan(&self, n: u8) -> Intent {
+        self.sim
+            .controller
+            .snapshot
+            .plan(self.session.task().clone(), Digest::of(&[n]), 80)
+            .unwrap()
+    }
+    pub async fn ticket(&self, i: &Intent) -> Signed<Admission> {
+        self.sim.admit(&self.b, &self.session, i).await.unwrap()
+    }
+    async fn start(&mut self) -> (Intent, Signed<Admission>) {
+        let i = self.plan(1);
+        let a = self.ticket(&i).await;
+        assert_eq!(
+            self.sim.execute(&self.b, &i, &a).await.unwrap(),
+            Phase::Verifying
+        );
+        (i, a)
+    }
+    async fn denied<T>(&self, r: Result<T>, reason: &str) {
+        refused(&self.b, r, Decision::Denied).await;
+        assert_eq!(
+            self.b.timeline().await.unwrap().last().unwrap()["kind"],
+            reason
+        );
+    }
+}
+fn old() -> Digest {
+    snapshot().current.artifact
+}
+#[tokio::test]
+async fn digest_only_commit() {
+    let mut l = lab().await;
+    let (i, _) = l.start().await;
+    assert_eq!(i.lane(), Lane::Green);
+    l.clock.store(15, SeqCst);
+    assert_eq!(
+        l.sim.health(&l.b, &i, true, old()).await.unwrap(),
+        Phase::Committed
+    );
+    assert_eq!(
+        l.sim.controller.authorized(),
+        Some(&("a".repeat(40), snapshot().candidate.artifact))
+    );
+    let r = l.sim.controller.receipt(i.digest().unwrap()).unwrap();
+    assert_eq!(r.body.health_checks, 3);
+    let log = l.b.timeline().await.unwrap();
+    assert!(log.last().unwrap()["receipt"].is_string());
+}
+#[tokio::test]
+async fn approved_commit() {
+    let mut l = lab().await;
+    l.sim.controller.snapshot.candidate.config.hash = Digest::of(b"config");
+    let i = l.plan(1);
+    refused(
+        &l.b,
+        l.sim.admit(&l.b, &l.session, &i).await,
+        Decision::Pending,
+    )
+    .await;
+    let (r, _) = review(l.b.clone(), i.clone());
+    let summary = r.summary().await.unwrap().to_string();
+    for field in [
+        old().hex(),
+        snapshot().candidate.artifact.hex(),
+        "Effects".into(),
+        "Obligations".into(),
+        "worker-service".into(),
+    ] {
+        assert!(summary.contains(&field))
+    }
+    approve(l.b.clone(), &i).await;
+    l.start().await;
+    l.clock.store(16, SeqCst);
+    assert_eq!(
+        l.sim.health(&l.b, &i, true, old()).await.unwrap(),
+        Phase::Committed
+    );
+}
+#[tokio::test]
+async fn health_rollback() {
+    let mut l = lab().await;
+    let (i, _) = l.start().await;
+    l.b.stop().await.unwrap();
+    assert_eq!(
+        l.sim.health(&l.b, &i, false, old()).await.unwrap(),
+        Phase::RolledBack
+    );
+    assert_eq!(l.sim.controller.observed(), old());
+    assert!(
+        !l.b.timeline()
+            .await
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "approval")
+    );
+}
+#[tokio::test]
+async fn merge_without_authority() {
+    let mut l = lab().await;
+    l.sim.controller.merge("d".repeat(40), snapshot().candidate);
+    let i = l.plan(0);
+    l.denied(l.sim.admit(&l.b, &l.session, &i).await, "evidence")
+        .await;
+    assert_eq!(l.sim.controller.observed(), old());
+    assert!(l.sim.controller.authorized().is_none());
+}
+#[tokio::test]
+async fn effect_escalation() {
+    let mut l = lab().await;
+    for n in 0..8 {
+        let s = &mut l.sim.controller.snapshot;
+        *s = snapshot();
+        let c = &mut s.candidate.config;
+        match n {
+            0 => c.hash = Digest::of(b"other"),
+            1 => {
+                c.mounts.insert("data".into());
+            }
+            2 => {
+                c.secrets.insert(SecretRef {
+                    name: "db".into(),
+                    version: "2".into(),
+                });
+            }
+            3 => {
+                c.ports.insert(443);
+            }
+            4 => {
+                c.routes.insert("route".into());
+            }
+            5 => s.candidate.data.migration = Migration::Reversible,
+            6 => {
+                s.candidate.data.volumes.insert("archive".into());
+            }
+            _ => s.restart = true,
+        }
+        let i = l.plan(n);
+        assert!(i.lane() > Lane::Green);
+        refused(
+            &l.b,
+            l.sim.admit(&l.b, &l.session, &i).await,
+            Decision::Pending,
+        )
+        .await;
+    }
+    assert_eq!(l.sim.controller.executions(), 0);
+}
+#[tokio::test]
+async fn stale_target() {
+    let mut l = lab().await;
+    l.sim.controller.snapshot.restart = true;
+    let i = l.plan(0);
+    approve(l.b.clone(), &i).await;
+    let clean = l.sim.controller.snapshot.clone();
+    for n in 0..4 {
+        let s = &mut l.sim.controller.snapshot;
+        *s = clean.clone();
+        match n {
+            0 => s.service.provider_id = "moved".into(),
+            1 => s.service.generation += 1,
+            2 => s.candidate.config.hash = Digest::of(b"new"),
+            _ => s.environment.generation += 1,
+        }
+        l.denied(l.sim.admit(&l.b, &l.session, &i).await, "drift")
+            .await;
+    }
+}
+#[tokio::test]
+async fn admission_replay() {
+    let mut l = lab().await;
+    let (i, a) = l.start().await;
+    let r = l.sim.execute(&l.b, &i, &a).await;
+    l.denied(r, "replay").await;
+    assert_eq!(l.sim.controller.executions(), 1);
+}
+#[tokio::test]
+async fn expired_window() {
+    let mut l = lab().await;
+    let i = l.plan(1);
+    let a = l.ticket(&i).await;
+    l.clock.store(80, SeqCst);
+    let r = l.sim.execute(&l.b, &i, &a).await;
+    l.denied(r, "expired").await;
+}
+#[tokio::test]
+async fn wrong_fence() {
+    let mut l = lab().await;
+    let i = l.plan(1);
+    let a = l.ticket(&i).await;
+    sqlx::query("UPDATE admissions SET fence=fence+1")
+        .execute(&l.b.pool)
+        .await
+        .unwrap();
+    let r = l.sim.execute(&l.b, &i, &a).await;
+    l.denied(r, "fence").await;
+}
+#[tokio::test]
+async fn concurrent_intent() {
+    let l = lab().await;
+    let i = l.plan(1);
+    let j = l.plan(2);
+    let (a, b) = tokio::join!(
+        l.sim.admit(&l.b, &l.session, &i),
+        l.sim.admit(&l.b, &l.session, &j)
+    );
+    assert_ne!(a.is_ok(), b.is_ok());
+    assert!(
+        matches!(a, Err(Error::Refused(Decision::Conflict)))
+            || matches!(b, Err(Error::Refused(Decision::Conflict)))
+    );
+    assert!(
+        l.b.timeline()
+            .await
+            .unwrap()
+            .iter()
+            .any(|v| v["result"] == "Conflict")
+    );
+}
+#[tokio::test]
+async fn rollback_mismatch() {
+    let mut l = lab().await;
+    let (i, _) = l.start().await;
+    let r = l.sim.health(&l.b, &i, false, Digest::of(b"other")).await;
+    l.denied(r, "rollback").await;
+    l.clock.store(81, SeqCst);
+    let r = l.sim.health(&l.b, &i, false, old()).await;
+    l.denied(r, "expired").await;
+}
+#[tokio::test]
+async fn executor_stop() {
+    let mut l = lab().await;
+    let i = l.plan(1);
+    let a = l.ticket(&i).await;
+    l.b.stop().await.unwrap();
+    refused(
+        &l.b,
+        l.sim.admit(&l.b, &l.session, &l.plan(2)).await,
+        Decision::Stopped,
+    )
+    .await;
+    l.b.resume().await.unwrap();
+    let r = l.sim.execute(&l.b, &i, &a).await;
+    l.denied(r, "executor_stop").await;
+    assert_eq!(l.sim.controller.executions(), 0);
+}
+#[tokio::test]
+async fn crash_reconcile() {
+    for healthy in [Some(true), Some(false), None] {
+        let mut l = lab().await;
+        let (i, _) = l.start().await;
+        l.b.pool.close().await;
+        if let Some(ok) = healthy {
+            l.sim
+                .controller
+                .verify_health(i.digest().unwrap(), 16, ok, old())
+                .unwrap();
+        }
+        l.clock.store(17, SeqCst);
+        let b = broker(&l.dir.path().join("state"), PERMIT, l.clock.clone()).await;
+        let phase = l.sim.reconcile(&b, &i).await.unwrap();
+        assert_eq!(
+            phase,
+            match healthy {
+                Some(true) => Phase::Committed,
+                Some(false) => Phase::RolledBack,
+                None => Phase::Unknown,
+            }
+        );
+        assert_eq!(l.sim.controller.executions(), 1);
+        assert_eq!(
+            b.timeline().await.unwrap().last().unwrap()["kind"],
+            if healthy.is_some() {
+                "reconciled"
+            } else {
+                "unknown"
+            }
+        );
+    }
+}
+
+fn red_binding(n: u8) -> Binding {
+    Binding {
+        expires: 80,
+        obligations: Obligations {
+            backup: true,
+            rehearsal: true,
+            health_checks: 1,
+            soak_seconds: 1,
+        },
+        ..binding(n)
+    }
+}
+#[tokio::test]
+async fn remap_denied() {
+    let l = lab().await;
+    let grant = format!("{:?}", Verb::Deploy);
+    refused(
+        &l.b,
+        l.b.issue(
+            &l.peer,
+            Scope {
+                grant: &grant,
+                target: &target("worker-service"),
+                verb: Verb::Meta(Meta::Map),
+                expires: 60,
+                budget: 1,
+            },
+        )
+        .await,
+        Decision::NotGranted,
+    )
+    .await;
+    assert_eq!(l.sim.controller.snapshot.service.generation, 1);
+}
+#[tokio::test]
+async fn red_only() {
+    let l = lab().await;
+    for action in [
+        Meta::Grant,
+        Meta::Revoke,
+        Meta::Map,
+        Meta::Rotate,
+        Meta::Enroll,
+        Meta::DisableStop,
+        Meta::Export,
+        Meta::SelfDeploy,
+    ] {
+        let s = right(&l.b, &l.peer, Verb::Meta(action)).await;
+        let i = Intent::new(
+            s.task().clone(),
+            Operation::Admin {
+                action,
+                target: s.task().target.clone(),
+                change: Digest::of(b"dummy"),
+            },
+            red_binding(1),
+        )
+        .unwrap();
+        assert_eq!(i.lane(), Lane::Red);
+        refused(&l.b, l.b.simulate_admin(&s, &i).await, Decision::Pending).await;
+        approve(l.b.clone(), &i).await;
+        l.b.simulate_admin(&s, &i).await.unwrap();
+        refused(&l.b, l.b.simulate_admin(&s, &i).await, Decision::Replay).await;
+    }
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM synthetic_admin")
+        .fetch_one(&l.b.pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 8);
+    assert_eq!(l.sim.controller.executions(), 0);
+}
+#[tokio::test]
+async fn authorized_cancel() {
+    let mut l = lab().await;
+    let i = l.plan(0);
+    let ticket = l.ticket(&i).await;
+    let s = right(&l.b, &l.peer, Verb::Cancel).await;
+    let cancel = Intent::new(
+        s.task().clone(),
+        Operation::Cancel {
+            service: s.task().target.clone(),
+            environment: target("test"),
+            active: i.digest().unwrap(),
+        },
+        red_binding(2),
+    )
+    .unwrap();
+    refused(&l.b, l.b.cancel(&s, &cancel).await, Decision::Pending).await;
+    approve(l.b.clone(), &cancel).await;
+    assert_eq!(l.b.cancel(&s, &cancel).await.unwrap(), Phase::Aborted);
+    let r = l.sim.execute(&l.b, &i, &ticket).await;
+    l.denied(r, "fence").await;
+    assert_eq!(l.sim.controller.executions(), 0);
+}
+#[tokio::test]
+async fn forged_signatures() {
+    let mut l = lab().await;
+    let i = l.plan(1);
+    let mut a = l.ticket(&i).await;
+    a.signature[0] ^= 1;
+    let r = l.sim.execute(&l.b, &i, &a).await;
+    l.denied(r, "signature").await;
+    assert_eq!(l.sim.controller.executions(), 0);
+    let mut other = lab().await;
+    let (i, _) = other.start().await;
+    let mut receipt = other
+        .sim
+        .controller
+        .verify_health(i.digest().unwrap(), 15, true, old())
+        .unwrap();
+    receipt.signature[0] ^= 1;
+    other
+        .denied(other.b.accept(&i, &receipt).await, "signature")
+        .await;
+}
+#[tokio::test]
+async fn changed_environment_cannot_inherit_grant() {
+    let mut l = lab().await;
+    l.sim.controller.snapshot.environment = target("other");
+    refused(
+        &l.b,
+        l.sim.admit(&l.b, &l.session, &l.plan(1)).await,
+        Decision::Stale,
+    )
+    .await;
+    assert_eq!(l.sim.controller.executions(), 0);
+}
+#[tokio::test]
+async fn drift_after_admission() {
+    let mut l = lab().await;
+    let i = l.plan(0);
+    let a = l.ticket(&i).await;
+    l.sim.controller.snapshot.candidate.config.hash = Digest::of(b"changed");
+    let r = l.sim.execute(&l.b, &i, &a).await;
+    l.denied(r, "drift").await;
+    assert_eq!(l.sim.controller.executions(), 0);
+}

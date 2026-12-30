@@ -55,6 +55,16 @@ impl Broker {
             data["verb"] = json!(t.verb);
             data["plan"] = json!(i.plan_hash());
             data["effects"] = json!(i.effects());
+            if let Operation::Deploy(plan) = i.operation() {
+                data["evidence"] = json!(plan.evidence);
+                let receipt: Option<String> =
+                    sqlx::query_scalar("SELECT receipt FROM rollouts WHERE intent=?")
+                        .bind(i.digest()?.hex())
+                        .fetch_optional(&mut *db)
+                        .await?
+                        .flatten();
+                data["receipt"] = json!(receipt);
+            }
         }
         self.append(db, data).await
     }

@@ -357,3 +357,68 @@ pub struct Reply {
     pub intent: Option<Digest>,
     pub numbers: Vec<u32>,
 }
+
+/// The executor accepts signed admissions and produces observations, never approval.
+#[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Proposed,
+    Planned,
+    Admitted,
+    Approved,
+    Executing,
+    Verifying,
+    Committed,
+    RolledBack,
+    Aborted,
+    Unknown,
+    Reconciled,
+}
+#[derive(Clone, Serialize)]
+pub struct Admission {
+    pub intent: Digest,
+    pub fence: i64,
+    pub expires: u32,
+    pub epoch: u32,
+}
+#[derive(Clone, Serialize)]
+pub struct Receipt {
+    pub intent: Digest,
+    pub fence: i64,
+    pub phase: Phase,
+    pub observed: Digest,
+    pub health_checks: u32,
+    pub at: u32,
+}
+#[derive(Clone)]
+pub struct Signed<T> {
+    pub body: T,
+    pub signature: Vec<u8>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Veto {
+    Signature,
+    Replay,
+    Expired,
+    Stopped,
+    Fence,
+    Drift,
+    Evidence,
+    Rollback,
+    Busy,
+    State,
+}
+pub struct ExecutionView {
+    pub now: u32,
+    pub paused: bool,
+    pub epoch: u32,
+    pub fence: i64,
+}
+pub trait Executor {
+    fn execute(
+        &mut self,
+        intent: &Intent,
+        ticket: &Signed<Admission>,
+        view: ExecutionView,
+    ) -> Result<Signed<Receipt>, Veto>;
+    fn receipt(&self, id: Digest) -> Option<&Signed<Receipt>>;
+}

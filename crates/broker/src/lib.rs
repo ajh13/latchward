@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 pub mod approval;
 mod audit;
+pub mod deployment;
 pub mod github;
 mod identity;
 pub use identity::{Handle, Peer, Scope, Session};
@@ -224,6 +225,22 @@ impl Broker {
         if binding != hash(&t.target)?.hex() {
             return Ok(Decision::Stale);
         }
+        if let Operation::Deploy(plan) = i.operation() {
+            let pair: Option<(String, String)> = sqlx::query_as(
+                "SELECT environment,repository FROM deployment_scope WHERE service=?",
+            )
+            .bind(&binding)
+            .fetch_optional(&mut *db)
+            .await?;
+            if pair
+                != Some((
+                    hash(&plan.environment)?.hex(),
+                    hash(&plan.source.repository)?.hex(),
+                ))
+            {
+                return Ok(Decision::Stale);
+            }
+        }
         let Some(g) = sqlx::query("SELECT * FROM grants WHERE id=?")
             .bind(&t.grant)
             .fetch_optional(&mut *db)
@@ -255,13 +272,18 @@ impl Broker {
         Ok(self.policy.evaluate(i, standing))
     }
     pub async fn dispatch(&self, session: &Session, i: &Intent) -> Result<(Decision, Option<i64>)> {
-        self.admit_for(session.task(), i).await
+        self.admit_for(session.task(), i, None).await
     }
     #[cfg(test)]
     async fn admit(&self, i: &Intent) -> Result<(Decision, Option<i64>)> {
-        self.admit_for(i.task(), i).await
+        self.admit_for(i.task(), i, None).await
     }
-    async fn admit_for(&self, authenticated: &Task, i: &Intent) -> Result<(Decision, Option<i64>)> {
+    async fn admit_for(
+        &self,
+        authenticated: &Task,
+        i: &Intent,
+        verifier: Option<&[u8]>,
+    ) -> Result<(Decision, Option<i64>)> {
         let mut tx = self.begin().await?;
         self.event(&mut tx, Some(i), "intent", Decision::Pending)
             .await?;
@@ -292,6 +314,9 @@ impl Broker {
                 Decision::Allow
             };
         }
+        if matches!(i.operation(), Operation::Deploy(_)) && verifier.is_none() {
+            d = Decision::Disabled
+        }
         let mut fence = None;
         if d == Decision::Allow {
             let slot = match i.operation() {
@@ -305,6 +330,14 @@ impl Broker {
             if fence.is_none() {
                 d = Decision::Conflict
             } else {
+                if let (Operation::Deploy(p), Some(key)) = (i.operation(), verifier) {
+                    sqlx::query("INSERT INTO rollouts(intent,commit_id,artifact,verifier,phase) VALUES(?,?,?,?,'Approved')")
+                    .bind(i.digest()?.hex()).bind(&p.source.commit).bind(p.desired.artifact.hex()).bind(key).execute(&mut *tx).await?;
+                    self.event(&mut tx, Some(i), "admitted", Decision::Allow)
+                        .await?;
+                    self.event(&mut tx, Some(i), "approved", Decision::Approved)
+                        .await?;
+                }
                 sqlx::query("UPDATE tasks SET used=used+1 WHERE id=?")
                     .bind(&i.task().principal.task)
                     .execute(&mut *tx)
