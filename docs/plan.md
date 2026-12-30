@@ -1,5 +1,9 @@
 # Implementation plan
 
+Use the [v0.1 release checklist](v0.1-gates.md) for current work. The following draft predates the amended scope.
+
+## Historical roadmap
+
 Status at draft 0.2 is design only. The [local checks](../scripts/check.py) exercise examples. The experiments below have **not** run. Each row can become an independent issue using the [task template](../.github/ISSUE_TEMPLATE/task.md). Record versions, disposable setup, expected and observed results, sanitized evidence and a recommendation.
 
 ## Phase 0 · Resolve the high-risk assumptions

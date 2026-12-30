@@ -1,6 +1,19 @@
 # Latchward system design
 
-**Draft 0.2 · Proposed architecture** · [Decisions](decisions.md) · [Evidence](research.md) · [Threat model](threat-model.md)
+## Implemented v0.1 boundary
+
+[Amended ADR D13](decisions/0013-v01-scope.md) governs the [release gates](v0.1-gates.md). This implementation is a fixture-based proof for one operator. GitHub is the only modeled external provider. The adapter constructs requests for a fake installation. No live provider or deployment support is available.
+
+1. **Identity.** A completed mTLS handshake identifies the enrolled workload. A server-side grant binds an inventory generation, action, effect predicate, budget, rate, time window and expiry. Task issuance can narrow authority. The identity is workload × task. The broker rechecks revocation on use and admission.
+2. **Classification.** The MCP boundary accepts only issue listing and PR creation. The synthetic planner independently computes the deployment diff. The core resolves effects, derives a severity floor and hashes the complete record using JCS and SHA-256. Green still requires an explicit standing predicate. Configuration, network, mount, secret reference and data changes escalate. Any PR requires fresh approval.
+3. **Decision.** Strictly validated Cedar must permit the request without any evaluation error. No matching grant, an explicit prohibition and a disabled resource have separate results. Eligible requests outside the automatic predicate require approval. Missing identity, stale authority and expired grants cannot be approved away.
+4. **Review.** The private Svelte interface displays trusted fields and labels agent-provided text. Server-held WebAuthn challenges bind a single session, action and hash. SQLite serializes admission, one-time spending, quota use and the audit event. Mutating an approved intent invalidates its use. STOP advances the epoch. Restoring a witnessed history leaves the broker paused with grants disabled.
+5. **Effects.** The GitHub fixture returns bounded numbers only after an audited release decision. In the independent deployment simulation the proposed revision can advance only under a signed admission. The controller checks the current fence, execution deadline, epoch and graph. A simulated merge has no deploy authority. A failed health check can return only to the exact bound predecessor within the window. The controller signs observations. Recovery reads receipts without resubmitting uncertain work.
+6. **Evidence.** [The incident exercise](evidence/incident.md) reconstructs read exposure, a denied PR and a deployment attempt using the independent append-only copy. The fixture lacks a separately administered witness, verified live provenance and real bypass protection. Administrative actions update only synthetic state. Future self-replacement requires independent authorization and recovery.
+
+## Longer-term design draft 0.2
+
+The remaining sections are proposals. In particular, indefinite grants, external clients, upstream connectors, additional actions and provider credentials are outside v0.1. The implemented constraints above supersede examples below.
 
 Latchward manages AI agent access to files, repositories, calendars, services and infrastructure. Operators can set permissions and investigate unexpected actions in one place. MCP is the first interface. All interfaces use the same authorization and audit path.
 

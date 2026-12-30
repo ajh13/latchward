@@ -1,32 +1,39 @@
 # Latchward
 
-Latchward is an open-source access gateway for AI agents. Choose which resources an agent can use, decide which actions need approval, and investigate what happened afterward. The broker holds provider credentials and exposes narrow actions through MCP.
+Latchward is a Rust prototype for giving enrolled agents tightly scoped access through one MCP endpoint. The broker checks the workload, task, grant, policy and full effects of each action. An operator can pause access and trace decisions in an audit log.
 
-**Design draft · No deployable gateway yet.** Start with the [system design](docs/design.md) and [audit and incident response guide](docs/audit.md).
+**v0.1 is incomplete. Keep real GitHub Apps disconnected.** The [release checklist](docs/v0.1-gates.md) records the evidence and the outstanding timed phone check. The [amended scope](docs/decisions/0013-v01-scope.md) takes precedence over the broader design.
 
-## What can an agent do?
+## What runs
 
-| Example | Allowed | Limits |
+| MCP tool | Authority | Result |
 | --- | --- | --- |
-| [Codex](examples/clients/README.md#codex) | Read issues in one repository | Other repositories are blocked |
-| [Claude Code](examples/clients/README.md#claude-code) | Review a proposed change | Opening a pull request needs your approval |
-| [OpenCode](examples/clients/README.md#opencode) | Read a selected project document | No edits or access to other files |
-| [Personal assistant](examples/personal/README.md) | Find open time in a calendar | Sending an invitation needs your approval |
+| `issue.list` | A scoped, expiring standing grant can authorize reads | At most 20 issue numbers from a fixture repository |
+| `pull_request.create` | Each exact request requires fresh passkey approval | A simulated PR number after dispatch and reconciliation |
 
-You choose the permissions for each agent. A [standing grant](docs/design.md#standing-grants) lets an agent repeat a specific action on a resource until you revoke access. Each run still uses a short-lived task. See [all examples](examples/README.md) for setup and deployment scenarios.
+Tests send Streamable HTTP requests through the official Rust MCP SDK in memory. A disposable test CA authenticates workload certificates. GitHub requests terminate in a fake installation. There is no live GitHub connection, merge or comment tool.
 
-[Connect GitHub once](examples/github/README.md) through an App or a reviewed upstream MCP integration. The broker keeps provider tokens out of agent configuration.
+A separate **synthetic deployment experiment** exercises effect classification, fencing, signed admissions, health checks, exact rollback and crash reconciliation. It cannot deploy anything. It has no MCP tools and no host integration.
 
-## Investigate an unexpected action
+## Build and check
 
-Start from an agent, resource or operation ID. Follow the [example incident](docs/audit.md#worked-incident) from a permitted read through a denied write and revocation. The design tracks what the broker returned, the authority it used and whether a provider confirmed a change. It also identifies missing evidence. Direct access outside Latchward falls outside this record.
+Use Rustup with the [pinned toolchain](rust-toolchain.toml), a native C build toolchain, Python 3.10+ with SQLite, and Node with npm for compiling the embedded UI. Dependency installation needs package registry access. Tests use local fixtures.
 
-## Work on the design
+```sh
+(cd ui && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+python3 scripts/check.py
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+git diff --check
+```
 
-Run `python3 scripts/check.py` from the checkout with Python 3.10+ and SQLite support. Offline checks cover local documentation links and synthetic [authorization](tests/test_contract.py) and [audit](tests/test_audit.py) examples. They provide no security boundary.
+Run `cargo test --locked -p latchward-broker compromised_agent` to reproduce the [incident exercise](docs/evidence/incident.md). For the final operator check, use the [loopback review exercise](docs/v0.1-gates.md#phone-exercise). The Rust example binary embeds the assets and requires no Node process at runtime.
 
-- [Decisions](docs/decisions.md) · [Implementation plan](docs/plan.md) · [Research](docs/research.md)
-- [Threat model](docs/threat-model.md) · [Backend feasibility](docs/backends.md)
-- [Contribution guide](CONTRIBUTING.md) · [Agent instructions](AGENTS.md) · [Private reports](SECURITY.md)
+## Project guide
 
-Licensed under [Apache-2.0](LICENSE). Latchward is the working project name. Name clearance is still open.
+- [Implemented boundary and longer-term design](docs/design.md) · [Decisions](docs/decisions.md) · [Evidence](docs/research.md)
+- [Threat model](docs/threat-model.md) · [Audit contract](docs/audit.md) · [Future examples](examples/README.md)
+- [Agent instructions](AGENTS.md) · [Contribution guide](CONTRIBUTING.md) · [Security reports](SECURITY.md)
+
+Apache-2.0. Latchward is a working name.

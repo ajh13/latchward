@@ -1,5 +1,4 @@
-#![allow(clippy::unwrap_used)]
-use super::*;
+use super::{Arc, Peer};
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use rustls::{
     ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection,
@@ -16,66 +15,61 @@ impl TimeProvider for Fixed {
         )))
     }
 }
-pub fn peer() -> Peer {
-    let key = KeyPair::generate().unwrap();
+type TestError = Box<dyn std::error::Error + Send + Sync>;
+pub fn handshake() -> Result<Peer, TestError> {
+    let key = KeyPair::generate()?;
     let mut ca = CertificateParams::default();
     ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     let mut roots = RootCertStore::empty();
-    roots
-        .add(ca.self_signed(&key).unwrap().der().clone())
-        .unwrap();
+    roots.add(ca.self_signed(&key)?.der().clone())?;
     let issuer = Issuer::from_params(&ca, &key);
-    let cert = |name: &str| {
-        let k = KeyPair::generate().unwrap();
-        let mut params = CertificateParams::new(vec![name.into()]).unwrap();
+    let cert = |name: &str| -> Result<_, TestError> {
+        let k = KeyPair::generate()?;
+        let mut params = CertificateParams::new(vec![name.into()])?;
         params
             .distinguished_name
             .push(rcgen::DnType::CommonName, name);
-        let c = params.signed_by(&k, &issuer).unwrap();
-        (
+        let c = params.signed_by(&k, &issuer)?;
+        Ok((
             vec![c.der().clone()],
             PrivatePkcs8KeyDer::from(k.serialize_der()).into(),
-        )
+        ))
     };
-    let (chain, k) = cert("service.test");
+    let (chain, k) = cert("service.test")?;
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let verify =
         WebPkiClientVerifier::builder_with_provider(Arc::new(roots.clone()), provider.clone())
-            .build()
-            .unwrap();
+            .build()?;
     let server = ServerConfig::builder_with_details(provider.clone(), Arc::new(Fixed))
-        .with_safe_default_protocol_versions()
-        .unwrap()
+        .with_safe_default_protocol_versions()?
         .with_client_cert_verifier(verify)
-        .with_single_cert(chain, k)
-        .unwrap();
-    let (chain, k) = cert("workload.test");
+        .with_single_cert(chain, k)?;
+    let (chain, k) = cert("workload.test")?;
     let client = ClientConfig::builder_with_details(provider, Arc::new(Fixed))
-        .with_safe_default_protocol_versions()
-        .unwrap()
+        .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
-        .with_client_auth_cert(chain, k)
-        .unwrap();
-    let mut s = ServerConnection::new(Arc::new(server)).unwrap();
-    let mut c =
-        ClientConnection::new(Arc::new(client), "service.test".try_into().unwrap()).unwrap();
-    assert!(Peer::verified(&s).is_err());
+        .with_client_auth_cert(chain, k)?;
+    let mut s = ServerConnection::new(Arc::new(server))?;
+    let mut c = ClientConnection::new(Arc::new(client), "service.test".try_into()?)?;
+    if Peer::verified(&s).is_ok() {
+        return Err("unfinished peer accepted".into());
+    }
     for _ in 0..8 {
         let mut buf = Vec::new();
-        c.write_tls(&mut buf).unwrap();
+        c.write_tls(&mut buf)?;
         if !buf.is_empty() {
-            s.read_tls(&mut buf.as_slice()).unwrap();
-            s.process_new_packets().unwrap();
+            s.read_tls(&mut buf.as_slice())?;
+            s.process_new_packets()?;
         }
         buf.clear();
-        s.write_tls(&mut buf).unwrap();
+        s.write_tls(&mut buf)?;
         if !buf.is_empty() {
-            c.read_tls(&mut buf.as_slice()).unwrap();
-            c.process_new_packets().unwrap();
+            c.read_tls(&mut buf.as_slice())?;
+            c.process_new_packets()?;
         }
         if !s.is_handshaking() && !c.is_handshaking() {
             break;
         }
     }
-    Peer::verified(&s).unwrap()
+    Ok(Peer::verified(&s)?)
 }

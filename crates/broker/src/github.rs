@@ -207,7 +207,7 @@ impl Channel {
             d = b.check(&mut tx, &i).await?;
         }
         let release = confirmed && matches!(d, Decision::Allow | Decision::Pending);
-        b.event(
+        b.project(
             &mut tx,
             Some(&i),
             "release",
@@ -216,6 +216,11 @@ impl Channel {
             } else {
                 Decision::Denied
             },
+            Some(if release {
+                result.as_ref().map_or(0, Vec::len)
+            } else {
+                0
+            }),
         )
         .await?;
         tx.commit().await?;

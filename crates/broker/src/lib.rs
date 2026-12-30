@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 pub mod approval;
 mod audit;
+pub use audit::inspect;
 pub mod deployment;
 pub mod github;
 mod identity;

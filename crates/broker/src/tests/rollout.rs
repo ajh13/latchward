@@ -1,6 +1,6 @@
 use super::*;
 use deployment::Simulation;
-use latchward_synthetic::{Evidence, Snapshot};
+pub(super) use latchward_synthetic::scenario::{snapshot, target};
 
 pub(super) struct Lab {
     pub b: Arc<Broker>,
@@ -9,57 +9,6 @@ pub(super) struct Lab {
     pub peer: Peer,
     pub clock: Arc<AtomicU32>,
     pub dir: tempfile::TempDir,
-}
-fn target(s: &str) -> Inventory {
-    Inventory {
-        name: s.into(),
-        provider_id: format!("id-{s}"),
-        generation: 1,
-    }
-}
-pub(super) fn snapshot() -> Snapshot {
-    let current = Revision {
-        artifact: Digest::of(b"previous"),
-        config: Configuration {
-            hash: Digest::of(b"settings"),
-            secrets: Default::default(),
-            mounts: Default::default(),
-            routes: Default::default(),
-            ports: Default::default(),
-        },
-        data: Data {
-            volumes: Default::default(),
-            migration: Migration::None,
-        },
-    };
-    let candidate = Revision {
-        artifact: Digest::of(b"built"),
-        ..current.clone()
-    };
-    let commit = "a".repeat(40);
-    Snapshot {
-        source: Source {
-            repository: repo(),
-            commit: commit.clone(),
-            pr_head: "b".repeat(40),
-        },
-        service: target("worker-service"),
-        environment: target("test"),
-        interruption: 1,
-        restart: false,
-        evidence: Evidence {
-            artifact: candidate.artifact,
-            commit,
-            ci_passed: true,
-            backup_until: 100,
-            rehearsed: true,
-            plan_version: "synthetic-1".into(),
-            checks: 3,
-            soak: 5,
-        },
-        current,
-        candidate,
-    }
 }
 async fn right(b: &Broker, p: &Peer, verb: Verb) -> Session {
     let id = format!("{verb:?}");
