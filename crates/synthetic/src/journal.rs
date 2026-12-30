@@ -1,0 +1,122 @@
+//! One local executor, one journal. An append is the simulated effect.
+//! The fixture retains the expected head and signer independently on restart.
+use super::*;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqliteSynchronous};
+use std::path::{Path, PathBuf};
+
+pub(super) struct Journal {
+    pool: SqlitePool,
+    path: PathBuf,
+    head: Vec<u8>,
+    sequence: i64,
+    pub(super) available: bool,
+}
+
+async fn connect(path: &Path, create: bool) -> Result<SqlitePool, Veto> {
+    SqlitePool::connect_with(
+        SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(create)
+            .synchronous(SqliteSynchronous::Full),
+    )
+    .await
+    .map_err(|_| Veto::Evidence)
+}
+
+impl Journal {
+    pub async fn create(path: &Path) -> Result<Self, Veto> {
+        let pool = connect(path, true).await?;
+        // Never adopt an existing executor's history as a fresh generation.
+        sqlx::raw_sql(
+            "CREATE TABLE journal(seq INTEGER PRIMARY KEY, body BLOB NOT NULL, signature BLOB NOT NULL);
+             CREATE TRIGGER immutable BEFORE UPDATE ON journal BEGIN SELECT RAISE(ABORT,'immutable'); END;
+             CREATE TRIGGER permanent BEFORE DELETE ON journal BEGIN SELECT RAISE(ABORT,'permanent'); END;",
+        )
+        .execute(&pool)
+        .await
+        .map_err(|_| Veto::Evidence)?;
+        Ok(Self {
+            pool,
+            path: path.into(),
+            head: Vec::new(),
+            sequence: 0,
+            available: true,
+        })
+    }
+
+    pub async fn append(&mut self, state: &State, signer: &Ed25519KeyPair) -> Result<(), Veto> {
+        if !self.available {
+            return Err(Veto::Evidence);
+        }
+        let seq = self.sequence.checked_add(1).ok_or(Veto::Evidence)?;
+        let bytes = canonical(state).map_err(|_| Veto::Evidence)?;
+        let msg = message(seq, &self.head, &bytes)?;
+        let signature = signer
+            .try_sign(&msg)
+            .map_err(|_| Veto::Signature)?
+            .as_ref()
+            .to_vec();
+        // Compare the predecessor inside the same SQLite write as the new
+        // state. A stale writer cannot commit after an intervening fence.
+        // Cancellation or a failed commit requires verified reload before reuse.
+        self.available = false;
+        let result = sqlx::query(
+            "INSERT INTO journal SELECT ?,?,?
+             WHERE COALESCE((SELECT max(seq) FROM journal),0)=?
+             AND COALESCE((SELECT signature FROM journal ORDER BY seq DESC LIMIT 1),x'')=?",
+        )
+        .bind(seq)
+        .bind(bytes)
+        .bind(&signature)
+        .bind(self.sequence)
+        .bind(&self.head)
+        .execute(&self.pool)
+        .await
+        .map_err(|_| Veto::Evidence)?;
+        if result.rows_affected() != 1 {
+            return Err(Veto::Evidence);
+        }
+        self.sequence = seq;
+        self.head = signature;
+        self.available = true;
+        Ok(())
+    }
+
+    pub async fn reload(&mut self, verifier: &[u8]) -> Result<State, Veto> {
+        self.available = false;
+        self.pool.close().await;
+        let pool = connect(&self.path, false).await?;
+        let rows: Vec<(i64, Vec<u8>, Vec<u8>)> =
+            sqlx::query_as("SELECT seq,body,signature FROM journal ORDER BY seq")
+                .fetch_all(&pool)
+                .await
+                .map_err(|_| Veto::Evidence)?;
+        let mut head = Vec::new();
+        let mut last = None;
+        let mut sequence = 0;
+        for (expected, (seq, bytes, sig)) in (1_i64..).zip(rows) {
+            if expected != seq {
+                return Err(Veto::Evidence);
+            }
+            UnparsedPublicKey::new(&ED25519, verifier)
+                .verify(&message(seq, &head, &bytes)?, &sig)
+                .map_err(|_| Veto::Signature)?;
+            head = sig;
+            sequence = seq;
+            last = Some(bytes);
+        }
+        if sequence != self.sequence || head != self.head {
+            return Err(Veto::Evidence);
+        }
+        let state =
+            serde_json::from_slice(&last.ok_or(Veto::Evidence)?).map_err(|_| Veto::Evidence)?;
+        self.pool = pool;
+        self.available = true;
+        Ok(state)
+    }
+}
+
+fn message(seq: i64, previous: &[u8], bytes: &[u8]) -> Result<Vec<u8>, Veto> {
+    canonical(&("executor-journal-v1", seq, previous, Digest::of(bytes)))
+        .map_err(|_| Veto::Evidence)
+}

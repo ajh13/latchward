@@ -1,6 +1,17 @@
 # Implementation plan
 
-Use the [v0.1 release checklist](v0.1-gates.md) for current work. The following draft predates the amended scope.
+Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical roadmap predates the amended scope.
+
+## D17 follow-up
+
+- [ ] **Cold-start journal load** · Future synthetic work after [the
+  current stack](https://github.com/ajh13/latchward/pull/28). Start a new
+  executor process with independently established fixture identity and a
+  trusted expected head. Verify the full journal before accepting work.
+  Exercise interrupted start, terminal receipt recovery and delayed replay.
+  Missing, stale or unverifiable state must keep the slot quarantined under
+  [D17](decisions/0017-stop-reconciliation.md). Require separate evidence
+  for permanent store loss. Do not count an in-process reload as a cold start.
 
 ## Historical roadmap
 

@@ -1797,6 +1797,8 @@ dependencies = [
  "aws-lc-rs",
  "latchward-core",
  "serde",
+ "serde_json",
+ "sqlx",
 ]
 
 [[package]]
