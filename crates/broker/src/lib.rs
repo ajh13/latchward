@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 mod audit;
+mod identity;
+pub use identity::{Handle, Peer, Scope, Session};
 mod policy;
 use latchward_core::*;
 pub use policy::Policy;
@@ -18,6 +20,8 @@ pub enum Error {
     Policy,
     #[error("invalid input")]
     Input,
+    #[error("request refused")]
+    Refused(Decision),
 }
 impl From<sqlx::Error> for Error {
     fn from(_: sqlx::Error) -> Self {
@@ -46,6 +50,7 @@ pub enum Decision {
     Stale,
     Conflict,
     Replay,
+    WrongSender,
 }
 
 pub struct Grant {
@@ -62,6 +67,7 @@ pub struct Grant {
     pub per_minute: u32,
 }
 pub struct Broker {
+    ids: Arc<dyn Fn() -> Result<[u8; 32]> + Send + Sync>,
     pool: SqlitePool,
     policy: Policy,
     clock: Arc<dyn Fn() -> u32 + Send + Sync>,
@@ -96,6 +102,7 @@ impl Broker {
             return Err(Error::Policy);
         }
         let b = Self {
+            ids: Arc::new(identity::random),
             pool,
             policy,
             clock: Arc::new(clock),
@@ -242,11 +249,26 @@ impl Broker {
                 || g.try_get::<u32, _>("uses")? < rate);
         Ok(self.policy.evaluate(i, standing))
     }
-    pub async fn admit(&self, i: &Intent) -> Result<(Decision, Option<i64>)> {
+    pub async fn dispatch(&self, session: &Session, i: &Intent) -> Result<(Decision, Option<i64>)> {
+        self.admit_for(session.task(), i).await
+    }
+    #[cfg(test)]
+    async fn admit(&self, i: &Intent) -> Result<(Decision, Option<i64>)> {
+        self.admit_for(i.task(), i).await
+    }
+    async fn admit_for(&self, authenticated: &Task, i: &Intent) -> Result<(Decision, Option<i64>)> {
         let mut tx = self.begin().await?;
         self.event(&mut tx, Some(i), "intent", Decision::Pending)
             .await?;
         let mut d = self.check(&mut tx, i).await?;
+        if authenticated != i.task() {
+            d = Decision::WrongSender
+        } else if matches!(d, Decision::Allow | Decision::Pending) {
+            let live = self.live(&mut tx, i.task()).await?;
+            if live != Decision::Allow {
+                d = live
+            }
+        }
         let mut fence = None;
         if d == Decision::Allow {
             let slot = match i.operation() {
@@ -260,6 +282,10 @@ impl Broker {
             if fence.is_none() {
                 d = Decision::Conflict
             } else {
+                sqlx::query("UPDATE tasks SET used=used+1 WHERE id=?")
+                    .bind(&i.task().principal.task)
+                    .execute(&mut *tx)
+                    .await?;
                 let bucket = self.now() / 60;
                 sqlx::query("UPDATE grants SET remaining=remaining-1, uses=CASE WHEN bucket=? THEN uses+1 ELSE 1 END,bucket=? WHERE id=?").bind(bucket).bind(bucket).bind(&i.task().grant).execute(&mut *tx).await?;
             }
@@ -272,3 +298,6 @@ impl Broker {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tls_fixture;
