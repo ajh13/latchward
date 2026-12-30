@@ -55,7 +55,9 @@ async fn lab_with(identity: Option<aws_lc_rs::signature::Ed25519KeyPair>) -> Lab
     let session = right(&f.b, &peer, Verb::Deploy).await;
     let path = f.dir.path().join("executor.db");
     let sim = match identity {
-        Some(signer) => Simulation::with_identity(&f.b, snap, &path, signer).await,
+        Some(signer) => {
+            Simulation::with_identity(&f.b, snap, &path, signer, cold_start::issuer()).await
+        }
         None => Simulation::new(&f.b, snap, &path).await,
     }
     .unwrap();
