@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+pub mod approval;
 mod audit;
 mod identity;
 pub use identity::{Handle, Peer, Scope, Session};
@@ -51,6 +52,8 @@ pub enum Decision {
     Conflict,
     Replay,
     WrongSender,
+    Mismatch,
+    Approved,
 }
 
 pub struct Grant {
@@ -169,7 +172,8 @@ impl Broker {
     pub async fn stop(&self) -> Result<()> {
         self.pause(true).await
     }
-    pub async fn resume(&self) -> Result<()> {
+    #[cfg(test)]
+    async fn resume(&self) -> Result<()> {
         self.pause(false).await
     }
     async fn pause(&self, paused: bool) -> Result<()> {
@@ -269,6 +273,24 @@ impl Broker {
                 d = live
             }
         }
+        let mut approved = false;
+        if matches!(d, Decision::Allow | Decision::Pending)
+            && let Some((until, spent)) = sqlx::query_as::<_, (u32, bool)>(
+                "SELECT valid_until,spent FROM approvals WHERE intent=?",
+            )
+            .bind(i.digest()?.hex())
+            .fetch_optional(&mut *tx)
+            .await?
+        {
+            d = if spent {
+                Decision::Replay
+            } else if self.now() >= until {
+                Decision::Expired
+            } else {
+                approved = true;
+                Decision::Allow
+            };
+        }
         let mut fence = None;
         if d == Decision::Allow {
             let slot = match i.operation() {
@@ -286,8 +308,15 @@ impl Broker {
                     .bind(&i.task().principal.task)
                     .execute(&mut *tx)
                     .await?;
-                let bucket = self.now() / 60;
-                sqlx::query("UPDATE grants SET remaining=remaining-1, uses=CASE WHEN bucket=? THEN uses+1 ELSE 1 END,bucket=? WHERE id=?").bind(bucket).bind(bucket).bind(&i.task().grant).execute(&mut *tx).await?;
+                if approved {
+                    sqlx::query("UPDATE approvals SET spent=1 WHERE intent=?")
+                        .bind(i.digest()?.hex())
+                        .execute(&mut *tx)
+                        .await?;
+                } else {
+                    let bucket = self.now() / 60;
+                    sqlx::query("UPDATE grants SET remaining=remaining-1, uses=CASE WHEN bucket=? THEN uses+1 ELSE 1 END,bucket=? WHERE id=?").bind(bucket).bind(bucket).bind(&i.task().grant).execute(&mut *tx).await?;
+                }
             }
         }
         self.event(&mut tx, Some(i), "admission", d).await?;

@@ -10,3 +10,4 @@ __pycache__/
 *.db
 /target/
 node_modules/
+/ui/dist/

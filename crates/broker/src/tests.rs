@@ -397,3 +397,175 @@ async fn attenuation() {
     )
     .await;
 }
+
+use approval::{Action, Review};
+use webauthn_authenticator_rs::{WebauthnAuthenticator, softpasskey::SoftPasskey};
+use webauthn_rs::prelude::{Url, Uuid, WebauthnBuilder};
+
+fn origin() -> Url {
+    Url::parse("https://operator.example.test").unwrap()
+}
+fn review(b: Arc<Broker>, i: Intent) -> (Review, SoftPasskey) {
+    let auth = WebauthnBuilder::new("operator.example.test", &origin())
+        .unwrap()
+        .build()
+        .unwrap();
+    let (options, state) = auth
+        .start_passkey_registration(Uuid::from_bytes([1; 16]), "operator", "Operator", None)
+        .unwrap();
+    let mut key = SoftPasskey::new(true);
+    let reg = key.do_registration(origin(), options).unwrap();
+    let passkey = auth.finish_passkey_registration(&reg, &state).unwrap();
+    (
+        Review::new(b, i, auth, passkey, "https://operator.example.test".into()),
+        key,
+    )
+}
+async fn approve(b: Arc<Broker>, i: &Intent) {
+    let digest = i.digest().unwrap().hex();
+    let (r, mut key) = review(b.clone(), i.clone());
+    let options = r
+        .start(Action::Approve, &digest, &r.target())
+        .await
+        .unwrap();
+    let proof = key.do_authentication(origin(), options).unwrap();
+    assert_eq!(
+        r.finish(Action::Approve, &digest, &proof).await.unwrap(),
+        Decision::Approved
+    );
+    assert_eq!(
+        b.timeline().await.unwrap().last().unwrap()["result"],
+        "Approved"
+    );
+}
+async fn pull_setup() -> (Fixture, Session, Intent) {
+    let (f, p, _) = enrolled().await;
+    sqlx::query("UPDATE agents SET expires=1500 WHERE workload='worker'")
+        .execute(&f.b.pool)
+        .await
+        .unwrap();
+    f.b.grant(&Grant {
+        id: "write".into(),
+        workload: "worker".into(),
+        verb: Verb::Pull,
+        expires: 1200,
+        end: 1100,
+        automatic: [Effect::Publish].into(),
+        ..grant()
+    })
+    .await
+    .unwrap();
+    let r = repo();
+    let h =
+        f.b.issue(
+            &p,
+            Scope {
+                grant: "write",
+                target: &r,
+                verb: Verb::Pull,
+                expires: 850,
+                budget: 2,
+            },
+        )
+        .await
+        .unwrap();
+    let s = f.b.authenticate(&p, &h, Verb::Pull, &r).await.unwrap();
+    let op = Operation::Pull {
+        source: Source {
+            repository: r,
+            commit: "a".repeat(40),
+            pr_head: "b".repeat(40),
+        },
+        head: "fix".into(),
+        base: "main".into(),
+        title: "Synthetic".into(),
+    };
+    let i = Intent::new(
+        s.task().clone(),
+        op,
+        Binding {
+            expires: 810,
+            ..binding(4)
+        },
+    )
+    .unwrap();
+    assert_eq!(f.b.dispatch(&s, &i).await.unwrap().0, Decision::Pending);
+    (f, s, i)
+}
+#[tokio::test]
+async fn approval_replay() {
+    let (f, s, i) = pull_setup().await;
+    let b = Arc::new(f.b);
+    approve(b.clone(), &i).await;
+    let (left, right) = tokio::join!(b.dispatch(&s, &i), b.dispatch(&s, &i));
+    let decisions = [left.unwrap().0, right.unwrap().0];
+    assert!(decisions.contains(&Decision::Allow) && decisions.contains(&Decision::Replay));
+    assert_eq!(
+        b.timeline().await.unwrap().last().unwrap()["result"],
+        "Replay"
+    );
+}
+#[tokio::test]
+async fn approval_expiry() {
+    let (f, s, i) = pull_setup().await;
+    let b = Arc::new(f.b);
+    approve(b.clone(), &i).await;
+    f.clock.store(610, SeqCst);
+    assert!(i.binding().expires > 610);
+    assert_eq!(b.dispatch(&s, &i).await.unwrap().0, Decision::Expired);
+    assert_eq!(
+        b.timeline().await.unwrap().last().unwrap()["result"],
+        "Expired"
+    );
+}
+#[tokio::test]
+async fn approval_mismatch() {
+    let (f, _, i) = pull_setup().await;
+    let hash = i.digest().unwrap().hex();
+    let b = Arc::new(f.b);
+    let (r, mut key) = review(b.clone(), i);
+    let opts = r.start(Action::Approve, &hash, "").await.unwrap();
+    let proof = key.do_authentication(origin(), opts).unwrap();
+    for (id, expected) in [
+        ("other", Decision::Mismatch),
+        (hash.as_str(), Decision::Replay),
+    ] {
+        assert_eq!(
+            r.finish(Action::Approve, id, &proof).await.unwrap(),
+            expected
+        );
+        assert_eq!(
+            b.timeline().await.unwrap().last().unwrap()["result"],
+            format!("{expected:?}")
+        );
+    }
+}
+
+#[tokio::test]
+async fn approval_controls() {
+    let (f, s, i) = pull_setup().await;
+    let hash = i.digest().unwrap().hex();
+    let b = Arc::new(f.b);
+    let (r, mut key) = review(b.clone(), i.clone());
+    let opts = r.start(Action::Approve, &hash, "").await.unwrap();
+    let proof = key.do_authentication(origin(), opts).unwrap();
+    f.clock.store(70, SeqCst);
+    assert_eq!(
+        r.finish(Action::Approve, &hash, &proof).await.unwrap(),
+        Decision::Expired
+    );
+    assert_eq!(
+        b.timeline().await.unwrap().last().unwrap()["result"],
+        "Expired"
+    );
+    for a in [Action::Stop, Action::Resume] {
+        let opts = r.start(a, &hash, "").await.unwrap();
+        let proof = key.do_authentication(origin(), opts).unwrap();
+        assert_eq!(r.finish(a, &hash, &proof).await.unwrap(), Decision::Allow);
+        assert_eq!(b.dispatch(&s, &i).await.unwrap().0, Decision::Stopped);
+        assert_eq!(
+            b.timeline().await.unwrap().last().unwrap()["result"],
+            "Stopped"
+        );
+    }
+}
