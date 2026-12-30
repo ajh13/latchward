@@ -1,6 +1,8 @@
 # Decision record
 
-Updated 28 December 2026. Accepted decisions guide the proposed implementation. Provisional defaults allow design work to proceed and can change after experiments. No entry represents a deployed control.
+D13 governs the fixture-only v0.1 implementation. It supersedes the indefinite duration in D08. D11 and D12 were proposals in superseded PR #3. Preserve numbered ADRs as written. Add and link a new record naming the prior decision, rationale, alternatives and consequences. After acceptance, mark the supersession here. Never reuse an ID or silently rewrite a decision.
+
+Accepted decisions guide the proposed implementation. Provisional defaults allow design work to proceed and can change after experiments. No entry represents a deployed control.
 
 ## D01 · Accepted · Product boundary
 
