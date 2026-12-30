@@ -131,3 +131,15 @@ On missing or inconsistent evidence, audit the failed lookup and leave the
 slot held. Never infer loss, authorize a new generation or create a database
 on this path. The fixture assumes a single writer and an exact external pin.
 Losing that pin, including a crash before its handoff, precludes recovery.
+
+### Process-exit experiment
+
+Keep a trusted parent outside both executor lifetimes. Child one exits
+without destructors after durable start and Verifying. Child two must
+reopen that history, reject a delayed copy and exit after a terminal
+commit but before broker receipt delivery. Reopen again, compare the
+exact signed receipt, then reconcile once. Exercise both health outcomes.
+Only public fixture labels reproduce the two test identities. The parent
+retains each checkpoint out of band. This experiment assumes successful
+checkpoint handoff and an intact broker database. It does not exercise
+power loss, independent backup restore or a crash at every instruction.

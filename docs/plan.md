@@ -4,14 +4,15 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 
 ## D17 follow-up
 
-- [ ] **Cold-start journal load** · Future synthetic work after [the
-  current stack](https://github.com/ajh13/latchward/pull/28). Start a new
-  executor process with independently established fixture identity and a
-  trusted expected head. Verify the full journal before accepting work.
-  Exercise interrupted start, terminal receipt recovery and delayed replay.
-  Missing, stale or unverifiable state must keep the slot quarantined under
-  [D17](decisions/0017-stop-reconciliation.md). Require separate evidence
-  for permanent store loss. Do not count an in-process reload as a cold start.
+- [x] **Cold-start journal load** · [Synthetic process evidence](v0.1-gates.md#gate-7-evidence-boundary)
+  covers interrupted start, retained replay barriers, terminal proof and
+  invalid history with an independent fixture identity and exact head.
+- [ ] **Permanent store loss** · [D17](decisions/0017-stop-reconciliation.md)
+  requires quarantine, revocation evidence and operator attestation before
+  executor replacement. Preserve historical Unknown. Broker loss requires
+  fresh enrollment and grants.
+- [ ] **Recovery scheduling and attested closure** · Bound repair attempts
+  and incident escalation. Never release on timeout.
 
 ## Historical roadmap
 

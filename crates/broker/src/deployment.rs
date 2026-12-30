@@ -11,7 +11,8 @@ pub struct Simulation {
 impl Simulation {
     pub async fn new(b: &Broker, snapshot: Snapshot, path: &Path) -> Result<Self> {
         let signer = Ed25519KeyPair::generate().map_err(|_| Error::Input)?;
-        Self::with_identity(b, snapshot, path, signer).await
+        let issuer = Ed25519KeyPair::generate().map_err(|_| Error::Input)?;
+        Self::with_identity(b, snapshot, path, signer, issuer).await
     }
 
     pub(super) async fn with_identity(
@@ -19,8 +20,8 @@ impl Simulation {
         snapshot: Snapshot,
         path: &Path,
         signer: Ed25519KeyPair,
+        issuer: Ed25519KeyPair,
     ) -> Result<Self> {
-        let issuer = Ed25519KeyPair::generate().map_err(|_| Error::Input)?;
         let controller = Controller::with_identity(
             snapshot,
             issuer.public_key().as_ref().to_vec(),
