@@ -4,7 +4,7 @@ use zeroize::Zeroizing;
 
 /// The TLS terminator supplies its connection, never a forwarded certificate header.
 #[derive(Clone)]
-pub struct Peer(Digest);
+pub struct Peer(pub(super) Digest);
 impl Peer {
     pub fn verified(connection: &rustls::ServerConnection) -> Result<Self> {
         if connection.is_handshaking() {
@@ -26,7 +26,7 @@ impl Handle {
     pub fn wire(&self) -> Zeroizing<String> {
         Zeroizing::new(self.0.iter().map(|b| format!("{b:02x}")).collect())
     }
-    fn key(&self) -> String {
+    pub(super) fn key(&self) -> String {
         Digest::of(self.0.as_slice()).hex()
     }
 }
@@ -79,7 +79,7 @@ impl Broker {
         tx.commit().await?;
         Ok(())
     }
-    async fn identity_event(
+    pub(super) async fn identity_event(
         &self,
         db: &mut Db,
         kind: &str,
@@ -203,6 +203,22 @@ impl Broker {
         Ok(Session { task })
     }
     pub(super) async fn live(&self, db: &mut Db, t: &Task) -> Result<Decision> {
+        let decision = self.revalidate(db, t).await?;
+        if decision != Decision::Allow {
+            return Ok(decision);
+        }
+        let remaining: bool = sqlx::query_scalar("SELECT used < budget FROM tasks WHERE id=?")
+            .bind(&t.principal.task)
+            .fetch_one(db)
+            .await?;
+        Ok(if remaining {
+            Decision::Allow
+        } else {
+            Decision::NotGranted
+        })
+    }
+    // A dispatch already consumed one budget unit. Revocations still apply to its release.
+    pub(super) async fn revalidate(&self, db: &mut Db, t: &Task) -> Result<Decision> {
         let row=sqlx::query("SELECT t.*,a.expires AS until,a.active AS enrolled,g.active AS granted,g.rev AS current_rev,c.paused,c.epoch AS current_epoch
         FROM tasks t JOIN agents a ON a.sender=t.sender JOIN grants g ON g.id=t.grant_id CROSS JOIN control c WHERE t.id=? AND t.sender=? AND t.grant_id=?")
         .bind(&t.principal.task).bind(t.principal.sender.hex()).bind(&t.grant).fetch_optional(db).await?;
@@ -221,9 +237,6 @@ impl Broker {
         }
         if self.now() >= r.try_get::<u32, _>("expires")?.min(r.try_get("until")?) {
             return Ok(Decision::Expired);
-        }
-        if r.try_get::<u32, _>("used")? >= t.budget {
-            return Ok(Decision::NotGranted);
         }
         Ok(Decision::Allow)
     }

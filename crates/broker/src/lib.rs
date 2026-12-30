@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 pub mod approval;
 mod audit;
+pub mod github;
 mod identity;
 pub use identity::{Handle, Peer, Scope, Session};
 mod policy;

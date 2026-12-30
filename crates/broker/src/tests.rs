@@ -569,3 +569,183 @@ async fn approval_controls() {
         );
     }
 }
+
+use axum::{
+    body::{Body, to_bytes},
+    http::Request as Http,
+};
+use github::Channel;
+use latchward_github::Fixture as Github;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+async fn rpc(c: &Arc<Channel>, method: &str, params: Value) -> Value {
+    let req = Http::post("/mcp")
+        .header("host", "gateway.test")
+        .header("accept", "application/json, text/event-stream")
+        .header("content-type", "application/json")
+        .header("mcp-protocol-version", "2025-11-25")
+        .body(Body::from(
+            json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string(),
+        ))
+        .unwrap();
+    let res = latchward_mcp::router(c.clone()).oneshot(req).await.unwrap();
+    let code = res.status();
+    let bytes = to_bytes(res.into_body(), 16384).await.unwrap();
+    assert_eq!(code, 200, "{}", String::from_utf8_lossy(&bytes));
+    let v: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(v.get("result").is_some(), "{v}");
+    v["result"].clone()
+}
+async fn issue_call(c: &Arc<Channel>, repo: &str) -> Value {
+    rpc(
+        c,
+        "tools/call",
+        json!({"name":"issue.list","arguments":{"key":"one","repo":repo}}),
+    )
+    .await["structuredContent"]
+        .clone()
+}
+#[tokio::test]
+async fn list_issues() {
+    let (f, p, h) = enrolled().await;
+    let b = Arc::new(f.b);
+    let git = Arc::new(Github::default());
+    let c = Arc::new(Channel::new(b.clone(), p, h, repo(), git.clone()));
+    let list = rpc(&c, "tools/list", json!({})).await;
+    assert_eq!(
+        list["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["issue.list", "pull_request.create"]
+    );
+    let result = issue_call(&c, "repo").await;
+    assert_eq!(result["numbers"], json!([41, 53]));
+    assert_eq!(git.calls(), Some(1));
+    let log = b.timeline().await.unwrap();
+    let kinds: Vec<_> = log
+        .iter()
+        .filter(|v| v["intent"] == result["intent"])
+        .map(|v| v["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["intent", "admission", "confirmed", "release"]);
+    assert!(!format!("{log:?}{result}").contains("untrusted-sentinel"));
+}
+#[tokio::test]
+async fn approve_create_reconcile() {
+    let (f, p, _) = enrolled().await;
+    f.b.grant(&Grant {
+        id: "write".into(),
+        workload: "worker".into(),
+        verb: Verb::Pull,
+        automatic: [Effect::Publish].into(),
+        ..grant()
+    })
+    .await
+    .unwrap();
+    let h =
+        f.b.issue(
+            &p,
+            Scope {
+                grant: "write",
+                verb: Verb::Pull,
+                budget: 2,
+                ..scope(&repo())
+            },
+        )
+        .await
+        .unwrap();
+    let b = Arc::new(f.b);
+    let git = Arc::new(Github::default());
+    let c = Arc::new(Channel::new(b.clone(), p, h, repo(), git.clone()));
+    let params = json!({"name":"pull_request.create","arguments":{"repo":"repo","head":"fix","base":"main","title":"Synthetic PR","key":"x"}});
+    let pending = rpc(&c, "tools/call", params.clone()).await["structuredContent"].clone();
+    assert_eq!(pending["status"], "Pending");
+    assert_eq!(git.calls(), Some(0));
+    let id = Digest::parse(pending["intent"].as_str().unwrap()).unwrap();
+    approve(b.clone(), &c.review(id).unwrap()).await;
+    let result = rpc(&c, "tools/call", params.clone()).await;
+    assert_eq!(result["structuredContent"]["numbers"], json!([100]));
+    assert_eq!(git.reconcile(id), Some(100));
+    assert_eq!(
+        rpc(&c, "tools/call", params).await["structuredContent"]["status"],
+        "Replay"
+    );
+    assert_eq!(git.calls(), Some(1));
+    assert_eq!(
+        b.timeline().await.unwrap().last().unwrap()["result"],
+        "Replay"
+    );
+}
+#[tokio::test]
+async fn wrong_repo() {
+    let (f, p, h) = enrolled().await;
+    let b = Arc::new(f.b);
+    let git = Arc::new(Github::default());
+    let c = Arc::new(Channel::new(b.clone(), p, h, repo(), git.clone()));
+    assert_eq!(issue_call(&c, "other").await["status"], "NotGranted");
+    assert_eq!(git.calls(), Some(0));
+    assert_eq!(
+        b.timeline().await.unwrap().last().unwrap()["result"],
+        "NotGranted"
+    );
+}
+#[tokio::test]
+async fn idempotency_conflict() {
+    let (f, p, _) = enrolled().await;
+    let h =
+        f.b.issue(
+            &p,
+            Scope {
+                budget: 2,
+                ..scope(&repo())
+            },
+        )
+        .await
+        .unwrap();
+    let b = Arc::new(f.b);
+    let git = Arc::new(Github::default());
+    let c = Arc::new(Channel::new(b.clone(), p, h, repo(), git.clone()));
+    assert_eq!(issue_call(&c, "repo").await["status"], "Confirmed");
+    assert_eq!(issue_call(&c, "other").await["status"], "Conflict");
+    assert_eq!(git.calls(), Some(1));
+    assert_eq!(
+        b.timeline().await.unwrap().last().unwrap()["result"],
+        "Conflict"
+    );
+}
+#[tokio::test]
+async fn frame_limit_and_forgery() {
+    let (f, p, h) = enrolled().await;
+    let b = Arc::new(f.b);
+    let git = Arc::new(Github::default());
+    let c = Arc::new(Channel::new(b.clone(), p, h, repo(), git.clone()));
+    for arg in [
+        r#""lane":"green""#,
+        r#""plan":{}"#,
+        r#""effects":[]"#,
+        r#""repo":"repo""#,
+    ] {
+        let frame = format!(
+            r#"{{"id":1,"jsonrpc":"2.0","method":"tools/call","params":{{"name":"issue.list","arguments":{{"repo":"repo","key":"a",{arg}}}}}}}"#
+        );
+        let req = Http::post("/mcp").body(Body::from(frame)).unwrap();
+        let res = latchward_mcp::router(c.clone()).oneshot(req).await.unwrap();
+        assert_eq!(res.status(), 403);
+        assert_eq!(
+            b.timeline().await.unwrap().last().unwrap()["result"],
+            "Denied"
+        );
+    }
+    for _ in 4..60 {
+        assert!(c.admit_frame(true).await);
+    }
+    assert!(!c.admit_frame(true).await);
+    assert_eq!(
+        b.timeline().await.unwrap().last().unwrap()["result"],
+        "Denied"
+    );
+    assert_eq!(git.calls(), Some(0));
+}
