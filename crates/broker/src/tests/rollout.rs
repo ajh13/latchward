@@ -1048,3 +1048,4 @@ async fn stale_reconcile_preserves_never_started() {
     assert_eq!(l.sim.controller.executions(), 0);
 }
 mod cold_start;
+mod loss;

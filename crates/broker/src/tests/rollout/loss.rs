@@ -1,0 +1,161 @@
+use super::*;
+
+fn incident() -> Digest {
+    Digest::of(b"synthetic incident: permanently lost executor store")
+}
+
+async fn held(b: &Broker) {
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT active FROM admissions WHERE slot IS NOT NULL")
+            .fetch_one(&b.pool)
+            .await
+            .unwrap()
+    );
+    assert!(matches!(
+        b.resume().await,
+        Err(Error::Refused(Decision::Stopped))
+    ));
+    let events = b.timeline().await.unwrap();
+    assert_eq!(events.last().unwrap()["kind"], "resume");
+    assert_eq!(events.last().unwrap()["result"], "Stopped");
+}
+
+#[tokio::test]
+async fn lost_executor_requires_revocation() {
+    let mut l = lab().await;
+    let (i, ticket) = l.start().await;
+    let id = i.digest().unwrap();
+    let generation = l.sim.generation().unwrap();
+    let before = l.dir.path().join("before");
+    sqlx::query("VACUUM INTO ?")
+        .bind(before.to_str().unwrap())
+        .execute(&l.b.pool)
+        .await
+        .unwrap();
+    // Simulate terminal evidence in transit when the executor store is lost.
+    let late = l
+        .sim
+        .controller
+        .verify_health(id, 16, true, old())
+        .await
+        .unwrap();
+    l.b.record_executor_loss(generation, incident())
+        .await
+        .unwrap();
+    let log = l.b.timeline().await.unwrap();
+    let event = log.last().unwrap();
+    assert_eq!(event["kind"], "executor_lost");
+    assert_eq!(event["generation"], generation.hex());
+    assert_eq!(event["evidence"], incident().hex());
+    assert_eq!(event["epoch"], ticket.body.epoch + 1);
+    assert_eq!(event["result"], "Unknown");
+    let witness = l.dir.path().join("witness");
+    l.b.export(&witness).await.unwrap();
+    let (r, _) = review(l.b.clone(), i.clone());
+    assert_eq!(r.summary().await.unwrap()["control"], "STOP requested");
+    let replay = l.sim.execute(&l.b, &i, &ticket).await;
+    l.denied(replay, "executor_quarantined").await;
+    let health = l.sim.health(&l.b, &i, true, old()).await;
+    l.denied(health, "executor_quarantined").await;
+    let seal = l.sim.reconcile_stopped(&l.b, &i).await;
+    l.denied(seal, "executor_quarantined").await;
+    l.denied(l.b.accept(&i, &late).await, "executor_quarantined")
+        .await;
+    let head = l.sim.controller.checkpoint().unwrap();
+    l.b.pool.close().await;
+    for path in [l.dir.path().join("state"), before.clone()] {
+        let b = broker(&path, PERMIT, l.clock.clone()).await;
+        if path == before {
+            b.restore(&witness).await.unwrap();
+        }
+        let result = l.sim.reconcile(&b, &i).await;
+        refused(&b, result, Decision::Denied).await;
+        assert!(matches!(
+            l.sim.sync_control(&b).await,
+            Err(Error::Refused(Decision::Denied))
+        ));
+        assert_eq!(
+            b.timeline().await.unwrap().last().unwrap()["kind"],
+            "executor_quarantined"
+        );
+        assert_eq!(l.sim.controller.checkpoint().unwrap(), head);
+        held(&b).await;
+        let fresh = path.with_extension("replacement");
+        let replacement = Simulation::new(&b, snapshot(), &fresh).await;
+        assert!(!fresh.exists());
+        assert!(matches!(replacement, Err(Error::Refused(Decision::Denied))));
+        assert_eq!(
+            b.timeline().await.unwrap().last().unwrap()["result"],
+            "Denied"
+        );
+    }
+}
+
+#[tokio::test]
+async fn loss_requires_exact_generation_and_atomic_audit() {
+    let l = lab().await;
+    let i = l.plan(1);
+    let ticket = l.ticket(&i).await;
+    assert!(matches!(
+        l.b.record_executor_loss(Digest::of(b"foreign"), incident())
+            .await,
+        Err(Error::Refused(Decision::Denied))
+    ));
+    let log = l.b.timeline().await.unwrap();
+    assert_eq!(log.last().unwrap()["kind"], "loss_rejected");
+    assert_eq!(log.last().unwrap()["result"], "Denied");
+    sqlx::raw_sql("CREATE TRIGGER fail_loss BEFORE INSERT ON audit WHEN json_extract(NEW.event,'$.kind')='executor_lost' BEGIN SELECT RAISE(ABORT,'offline'); END;")
+        .execute(&l.b.pool).await.unwrap();
+    assert!(matches!(
+        l.b.record_executor_loss(l.sim.generation().unwrap(), incident())
+            .await,
+        Err(Error::Storage)
+    ));
+    assert_eq!(l.b.timeline().await.unwrap(), log);
+    assert_eq!(
+        sqlx::query_as::<_, (u32, bool)>("SELECT epoch,paused FROM control")
+            .fetch_one(&l.b.pool)
+            .await
+            .unwrap(),
+        (ticket.body.epoch, false)
+    );
+    assert_eq!(l.sim.controller.executions(), 0);
+}
+
+#[tokio::test]
+async fn loss_overrides_prior_ack_and_returning_journal() {
+    let mut l = lab_with(Some(cold_start::identity())).await;
+    let i = l.plan(1);
+    l.ticket(&i).await;
+    l.b.stop().await.unwrap();
+    l.sim.sync_control(&l.b).await.unwrap();
+    let (r, _) = review(l.b.clone(), i.clone());
+    assert_eq!(r.summary().await.unwrap()["control"], "STOP effective");
+    let path = l.dir.path().join("executor.db");
+    let backup = std::fs::read(&path).unwrap();
+    let head = l.sim.controller.checkpoint().unwrap();
+    let generation = l.sim.generation().unwrap();
+    drop(l.sim.controller);
+    std::fs::remove_file(&path).unwrap();
+    l.b.record_executor_loss(generation, incident())
+        .await
+        .unwrap();
+    assert_eq!(r.summary().await.unwrap()["control"], "STOP requested");
+    std::fs::write(&path, backup).unwrap();
+    let result = Simulation::recover(
+        &l.b,
+        &i,
+        snapshot(),
+        &path,
+        l.sim.issuer,
+        cold_start::identity(),
+        head,
+    )
+    .await;
+    refused(&l.b, result, Decision::Denied).await;
+    assert_eq!(
+        l.b.timeline().await.unwrap().last().unwrap()["kind"],
+        "executor_quarantined"
+    );
+    held(&l.b).await;
+}
