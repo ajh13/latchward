@@ -62,3 +62,14 @@ after reopening the journal. The broker must display requested until the
 exact signed acknowledgement is durably recorded. In this fixture a pinned
 issuer/verifier pair identifies one generation. Changing generation is
 disabled. No provider handoff guarantee follows from this test.
+
+## D17 implementation evidence · explicit sealing
+
+The ordinary lookup still leaves an ambiguous slot active. The separate
+`reconcile_stopped` operation asks the synthetic executor to prove that an
+older epoch never started. A cancellation must present its own admitted
+intent. Both paths require a durable barrier and an exact signed answer.
+Inject lost broker audit after executor seal, restart, repeat the lookup and
+verify that the next slot remains protected against delayed proof. Expiry
+alone and a missing receipt remain Unknown. Recovery scheduling and manual
+attestation are separate work.

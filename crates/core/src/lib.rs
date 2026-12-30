@@ -447,3 +447,22 @@ pub struct EpochFence {
     pub epoch: u32,
     pub paused: bool,
 }
+
+/// Broker request to irreversibly fence one exact reservation. A cancellation
+/// has its own admitted intent. Without one, an advanced epoch is mandatory.
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Seal {
+    pub intent: Digest,
+    pub slot: Digest,
+    pub fence: i64,
+    pub epoch: u32,
+    pub expires: u32,
+    pub cancellation: Option<Digest>,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct NeverStarted {
+    pub reservation: Seal,
+    pub observed: EpochFence,
+    pub at: u32,
+}

@@ -57,3 +57,6 @@ CREATE TABLE IF NOT EXISTS executor_control (
     id INTEGER PRIMARY KEY CHECK(id=1), verifier BLOB NOT NULL,
     issuer TEXT NOT NULL, target_paused INTEGER NOT NULL, acknowledged INTEGER NOT NULL, receipt BLOB
 );
+CREATE TABLE IF NOT EXISTS seals (
+    intent TEXT PRIMARY KEY REFERENCES admissions(intent), proof BLOB NOT NULL
+);

@@ -517,9 +517,28 @@ async fn authorized_cancel() {
         red_binding(2),
     )
     .unwrap();
-    refused(&l.b, l.b.cancel(&s, &cancel).await, Decision::Pending).await;
+    refused(
+        &l.b,
+        l.sim.cancel(&l.b, &s, &cancel, &i).await,
+        Decision::Pending,
+    )
+    .await;
     approve(l.b.clone(), &cancel).await;
-    assert_eq!(l.b.cancel(&s, &cancel).await.unwrap(), Phase::Aborted);
+    assert_eq!(
+        l.sim.cancel(&l.b, &s, &cancel, &i).await.unwrap(),
+        Phase::Aborted
+    );
+    l.sim.controller.restart().await.unwrap();
+    let stale = ExecutionView {
+        now: 10,
+        paused: false,
+        epoch: ticket.body.epoch,
+        fence: ticket.body.fence,
+    };
+    assert!(matches!(
+        l.sim.controller.execute(&i, &ticket, stale).await,
+        Err(Veto::Fence)
+    ));
     let r = l.sim.execute(&l.b, &i, &ticket).await;
     l.denied(r, "fence").await;
     assert_eq!(l.sim.controller.executions(), 0);
@@ -777,4 +796,157 @@ async fn stale_broker_epoch_rejected_after_executor_restart() {
             .await
             .unwrap()
     );
+}
+
+#[tokio::test]
+async fn stop_seal_survives_lost_audit_and_cannot_release_next_fence() {
+    let mut l = lab().await;
+    l.sim.controller.snapshot.restart = true;
+    let i = l.plan(1);
+    approve(l.b.clone(), &i).await;
+    let ticket = l.ticket(&i).await;
+    l.b.stop().await.unwrap();
+    l.sim.sync_control(&l.b).await.unwrap();
+    let rejection = l.sim.execute(&l.b, &i, &ticket).await;
+    l.denied(rejection, "executor_stop").await;
+    let (r, _) = review(l.b.clone(), i.clone());
+    assert!(r.summary().await.unwrap().to_string().contains("Unknown"));
+    sqlx::raw_sql("CREATE TRIGGER fail_seal BEFORE INSERT ON audit WHEN json_extract(NEW.event,'$.kind')='never_started' BEGIN SELECT RAISE(ABORT,'offline'); END;").execute(&l.b.pool).await.unwrap();
+    assert!(matches!(
+        l.sim.reconcile_stopped(&l.b, &i).await,
+        Err(Error::Storage)
+    ));
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT active FROM admissions")
+            .fetch_one(&l.b.pool)
+            .await
+            .unwrap()
+    );
+    sqlx::query("DROP TRIGGER fail_seal")
+        .execute(&l.b.pool)
+        .await
+        .unwrap();
+    l.sim.controller.restart().await.unwrap();
+    assert_eq!(
+        l.sim.reconcile_stopped(&l.b, &i).await.unwrap(),
+        Phase::Aborted
+    );
+    let events = l.b.timeline().await.unwrap();
+    let event = events.last().unwrap();
+    assert_eq!(event["kind"], "never_started");
+    assert!(event["receipt"].is_string());
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT spent FROM approvals")
+            .fetch_one(&l.b.pool)
+            .await
+            .unwrap()
+    );
+    l.b.resume().await.unwrap();
+    l.sim.sync_control(&l.b).await.unwrap();
+    let target = target("worker-service");
+    let handle =
+        l.b.issue(
+            &l.peer,
+            Scope {
+                grant: &l.session.task().grant,
+                target: &target,
+                verb: Verb::Deploy,
+                expires: 90,
+                budget: 1,
+            },
+        )
+        .await
+        .unwrap();
+    l.session =
+        l.b.authenticate(&l.peer, &handle, Verb::Deploy, &target)
+            .await
+            .unwrap();
+    let next = l.plan(2);
+    let (r, _) = review(l.b.clone(), next.clone());
+    let view = r.summary().await.unwrap();
+    assert!(view.to_string().contains("NeverStarted"));
+    assert_eq!(view["status"], "Pending");
+    approve(l.b.clone(), &next).await;
+    let fresh = l.ticket(&next).await;
+    assert!(fresh.body.fence > ticket.body.fence);
+    let stale = l.sim.reconcile_stopped(&l.b, &i).await;
+    l.denied(stale, "replay").await;
+    assert_eq!(
+        l.sim.execute(&l.b, &next, &fresh).await.unwrap(),
+        Phase::Verifying
+    );
+    assert_eq!(l.sim.controller.executions(), 1);
+}
+
+#[tokio::test]
+async fn expiry_never_proves_non_execution() {
+    let mut l = lab().await;
+    let i = l.plan(1);
+    let _ticket = l.ticket(&i).await;
+    l.clock.store(80, SeqCst);
+    assert_eq!(
+        l.sim.reconcile_stopped(&l.b, &i).await.unwrap(),
+        Phase::Unknown
+    );
+    assert_eq!(
+        l.b.timeline().await.unwrap().last().unwrap()["kind"],
+        "unknown"
+    );
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT active FROM admissions")
+            .fetch_one(&l.b.pool)
+            .await
+            .unwrap()
+    );
+    assert_eq!(l.sim.controller.executions(), 0);
+}
+
+#[tokio::test]
+async fn seal_cannot_erase_start_before_broker_observation() {
+    let mut l = lab().await;
+    let i = l.plan(1);
+    let a = l.ticket(&i).await;
+    let view = ExecutionView {
+        now: 10,
+        epoch: a.body.epoch,
+        paused: false,
+        fence: a.body.fence,
+    };
+    l.sim.controller.execute(&i, &a, view).await.unwrap();
+    l.b.stop().await.unwrap();
+    l.sim.sync_control(&l.b).await.unwrap();
+    l.sim.controller.restart().await.unwrap();
+    let result = l.sim.reconcile_stopped(&l.b, &i).await;
+    l.denied(result, "replay").await;
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT active FROM admissions")
+            .fetch_one(&l.b.pool)
+            .await
+            .unwrap()
+    );
+    assert_eq!(l.sim.controller.executions(), 1);
+}
+
+#[tokio::test]
+async fn unresolved_reservation_blocks_new_approval() {
+    let mut l = lab().await;
+    let original = l.plan(1);
+    let _ticket = l.ticket(&original).await;
+    l.sim.controller.snapshot.restart = true;
+    let next = l.plan(2);
+    let (review, _) = review(l.b.clone(), next.clone());
+    assert_eq!(review.summary().await.unwrap()["status"], "Conflict");
+    refused(
+        &l.b,
+        review
+            .start(
+                Action::Approve,
+                &next.digest().unwrap().hex(),
+                &review.target(),
+            )
+            .await,
+        Decision::Conflict,
+    )
+    .await;
+    assert_eq!(l.sim.controller.executions(), 0);
 }
