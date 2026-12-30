@@ -11,3 +11,5 @@ __pycache__/
 /target/
 node_modules/
 /ui/dist/
+/fuzz/artifacts/
+/fuzz/corpus/
