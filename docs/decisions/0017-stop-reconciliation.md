@@ -1,6 +1,6 @@
 # D17 · Reclaiming a reservation after STOP
 
-Direction approved with amendments · Implementation pending · Synthetic deployment only · Supersedes nothing
+Approved · Implementation in progress · Synthetic deployment only · Supersedes nothing
 
 ## Failure to resolve
 
