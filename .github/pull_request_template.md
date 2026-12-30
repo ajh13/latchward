@@ -1,14 +1,15 @@
-## Task and behavior
+## What changed and why
 
-Link the task and describe one concrete example. Who gains or loses authority?
+Link the task. Give one concrete before/after example.
+
+## Invariant impact
+
+Name the affected D13 rules and trust boundary. Who can do what now? Explain dependency, permission or evidence changes. For docs only, state that explicitly.
 
 ## Evidence
 
-- [ ] Ran `python3 scripts/check.py` and `git diff --check`
-- [ ] Included a denial, failure or race case where applicable
-- [ ] Reviewed changes for secrets and private environment details
-- [ ] Updated affected design notes, decisions and primary sources
+List the failing case, exact local checks, results and CI time. For a denial, show the audit decision and how you established that no effect or disclosure occurred.
 
-## Residual risks and untested assumptions
+## Review focus
 
-Identify anything needing focused maintainer review.
+Identify remaining risks, untested assumptions and the code or decision needing human review. Omit credentials, private identifiers and raw logs.
