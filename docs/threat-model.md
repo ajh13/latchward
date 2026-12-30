@@ -17,6 +17,10 @@ Assume an attacker can control an agent's next request through tool output or pr
 | Broker → upstream MCP | Pin reviewed definitions and credential destinations. Enforce resource and output scope independently. | A changed tool, cross-owner cursor or redirect must fail before data release. A server with unchanged metadata can still misbehave. |
 | Administrator → audit history | Separate append, investigation and retention rights. Replicate evidence independently and audit exports. | A compromised broker can omit events or lie about new work. Compare with provider and identity records. Mark gaps explicitly. |
 
+## ENG-4 · Ambiguous authorization inputs
+
+Reject duplicate keys before JSON becomes a map, including escaped spellings and control messages. For this fixture profile, initialization advertises no client capabilities, list and initialized accept empty or omitted params, and calls carry only their declared string arguments. A null PR field on a read is an extra field. Malformed frames must leave a denial before any provider access. Only broker-derived values may reach Cedar.
+
 ## Recovery exercise
 
 Start with the [worked incident](audit.md#worked-incident).
