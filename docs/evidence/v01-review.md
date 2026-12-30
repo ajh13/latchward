@@ -44,10 +44,10 @@ No direct infrastructure, phone, credential, or live provider tests formed part 
 
 ## D17 implementation evidence · executor journal
 
-The original crash exercise retains the in-memory controller. The new
-`executor_restart_retains_fence_and_receipts` must discard controller
-state before health and again after the terminal commit. Reopen only an
-existing authenticated journal. Reject replay with an audited denial.
+The original crash exercise retains the controller. In the same process,
+`executor_restart_retains_fence_and_receipts` reloads authenticated journal
+state before health and again after the terminal commit. It checks an
+audited replay denial. No cold-start loader exists.
 `failed_executor_commit_has_no_effect` must preserve the prior revision
 when persistence fails. This exercise retains the synthetic signer and
 expected head outside the database. It cannot establish recovery after
