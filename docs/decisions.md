@@ -41,3 +41,9 @@ Require a durable, unsampled [audit trail](audit.md) for access decisions, data 
 ## D10 · Proposed · One agent endpoint, reviewed upstream connections
 
 Let the operator choose between a native provider API and a reviewed upstream MCP tool per action. Keep connection credentials separate from grants. Prefer an installation-scoped App for ongoing GitHub automation and permit a narrowly scoped, expiring PAT only at the executor for a verified destination. Start upstream MCP with a read-only mapping. Revisit broader support after [T11](plan.md) demonstrates isolation, auditability and safe failure on tool changes.
+
+## D13 · [Amended v0.1 scope](decisions/0013-v01-scope.md)
+
+The amendment governs implementation. It supersedes D08's indefinite duration and the wider GitHub catalog proposed in PR #3 (D11–12). Standing predicates expire. Only issue listing and freshly approved PR creation use the fixture GitHub adapter. Deployment authorization is a simulation. See the [seven release gates](v0.1-gates.md).
+
+The amendment references a separate review named `latchward-deployment-permissions-review.md`. Its source was unavailable at intake. Preserve it alongside D13 when supplied. The rationale in D13 is the available primary record.
