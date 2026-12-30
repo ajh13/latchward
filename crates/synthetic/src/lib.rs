@@ -12,6 +12,7 @@ struct Active {
     expires: u32,
     started: u32,
     plan: Box<Plan>,
+    previous_authorization: Option<(String, Digest)>,
     soak: u32,
     checks: u32,
 }
@@ -108,7 +109,7 @@ impl Controller {
             Phase::Committed
         } else {
             self.observed = rollback;
-            self.authorized = None;
+            self.authorized = a.previous_authorization.clone();
             Phase::RolledBack
         };
         let r = self.record(phase, now, if healthy { checks } else { 1 })?;
@@ -151,13 +152,16 @@ impl Executor for Controller {
             return Err(Veto::Drift);
         }
         self.last_fence = a.fence;
-        self.authorized = Some((plan.source.commit.clone(), plan.desired.artifact));
+        let previous_authorization = self
+            .authorized
+            .replace((plan.source.commit.clone(), plan.desired.artifact));
         self.active = Some(Active {
             id: a.intent,
             fence: a.fence,
             expires: a.expires,
             started: view.now,
             plan: plan.clone(),
+            previous_authorization,
             soak: i.binding().obligations.soak_seconds,
             checks: i.binding().obligations.health_checks,
         });

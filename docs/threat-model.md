@@ -28,3 +28,7 @@ Start with the [worked incident](audit.md#worked-incident).
 5. Record elapsed time, lost state, unresolved jobs and manual steps without identifying infrastructure. Require a human passkey to resume.
 
 Report sensitive findings [privately](../SECURITY.md).
+
+### D13-R1 · Rollback after an earlier commit
+
+A failed second rollout must preserve the controller's last authorized commit and digest together. A candidate on the simulated branch cannot supply the fallback commit. A first rollback to an initial fixture with no ledger entry must leave it unauthorized.
