@@ -1,17 +1,20 @@
 #![forbid(unsafe_code)]
-//! In-memory service and registry fixture. No filesystem or transport dependencies.
+//! Synthetic service and registry with a local SQLite executor journal.
+mod journal;
 mod planner;
 use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use latchward_core::*;
 pub use planner::*;
 use std::collections::BTreeMap;
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Active {
     id: Digest,
     fence: i64,
     expires: u32,
     started: u32,
-    plan: Box<Plan>,
+    previous: Digest,
+    desired: Revision,
     previous_authorization: Option<(String, Digest)>,
     soak: u32,
     checks: u32,
@@ -21,6 +24,12 @@ pub struct Controller {
     pub snapshot: Snapshot,
     issuer: Vec<u8>,
     signer: Ed25519KeyPair,
+    journal: journal::Journal,
+    state: State,
+}
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct State {
+    current: Revision,
     last_fence: i64,
     active: Option<Active>,
     receipts: BTreeMap<Digest, Signed<Receipt>>,
@@ -28,47 +37,66 @@ pub struct Controller {
     observed: Digest,
 }
 impl Controller {
-    pub fn new(snapshot: Snapshot, issuer: Vec<u8>) -> Result<Self, Veto> {
-        let observed = snapshot.current.artifact;
-        Ok(Self {
-            snapshot,
-            issuer,
-            signer: Ed25519KeyPair::generate().map_err(|_| Veto::Signature)?,
+    pub async fn new(
+        snapshot: Snapshot,
+        issuer: Vec<u8>,
+        path: &std::path::Path,
+    ) -> Result<Self, Veto> {
+        let state = State {
+            current: snapshot.current.clone(),
             last_fence: 0,
             active: None,
             receipts: BTreeMap::new(),
             authorized: None,
-            observed,
+            observed: snapshot.current.artifact,
+        };
+        let signer = Ed25519KeyPair::generate().map_err(|_| Veto::Signature)?;
+        let mut journal = journal::Journal::create(path).await?;
+        journal.append(&state, &signer).await?;
+        Ok(Self {
+            snapshot,
+            issuer,
+            signer,
+            journal,
+            state,
         })
+    }
+    /// Reload durable state with the same trusted synthetic identity.
+    pub async fn restart(&mut self) -> Result<(), Veto> {
+        let verifier = self.verifier();
+        self.state = self.journal.reload(&verifier).await?;
+        self.snapshot.current = self.state.current.clone();
+        Ok(())
     }
     pub fn verifier(&self) -> Vec<u8> {
         self.signer.public_key().as_ref().to_vec()
     }
     pub fn authorized(&self) -> Option<&(String, Digest)> {
-        self.authorized.as_ref()
+        self.state.authorized.as_ref()
     }
     pub fn observed(&self) -> Digest {
-        self.observed
+        self.state.observed
     }
     pub fn executions(&self) -> usize {
-        self.receipts.len()
+        self.state.receipts.len()
     }
     pub fn merge(&mut self, commit: String, desired: Revision) {
         self.snapshot.source.commit = commit;
         self.snapshot.candidate = desired;
     }
-    fn record(
+    async fn record(
         &mut self,
+        mut next: State,
         phase: Phase,
         at: u32,
         health_checks: u32,
     ) -> Result<Signed<Receipt>, Veto> {
-        let a = self.active.as_ref().ok_or(Veto::State)?;
+        let a = next.active.as_ref().ok_or(Veto::State)?;
         let body = Receipt {
             intent: a.id,
             fence: a.fence,
             phase,
-            observed: self.observed,
+            observed: next.observed,
             at,
             health_checks,
         };
@@ -80,45 +108,51 @@ impl Controller {
             .as_ref()
             .to_vec();
         let receipt = Signed { body, signature };
-        self.receipts.insert(a.id, receipt.clone());
+        next.receipts.insert(a.id, receipt.clone());
+        if phase != Phase::Verifying {
+            next.active = None;
+        }
+        self.journal.append(&next, &self.signer).await?;
+        self.snapshot.current = next.current.clone();
+        self.state = next;
         Ok(receipt)
     }
-    pub fn verify_health(
+    pub async fn verify_health(
         &mut self,
         id: Digest,
         now: u32,
         healthy: bool,
         rollback: Digest,
     ) -> Result<Signed<Receipt>, Veto> {
-        let a = self.active.as_ref().ok_or(Veto::State)?;
+        let a = self.state.active.as_ref().ok_or(Veto::State)?;
         if id != a.id {
             return Err(Veto::State);
         }
         if now >= a.expires {
             return Err(Veto::Expired);
         }
-        if rollback != a.plan.previous.artifact {
+        if rollback != a.previous {
             return Err(Veto::Rollback);
         }
         if healthy && now < a.started.saturating_add(a.soak) {
             return Err(Veto::State);
         }
         let checks = a.checks;
+        let mut next = self.state.clone();
         let phase = if healthy {
-            self.snapshot.current = a.plan.desired.clone();
+            next.current = a.desired.clone();
             Phase::Committed
         } else {
-            self.observed = rollback;
-            self.authorized = a.previous_authorization.clone();
+            next.observed = rollback;
+            next.authorized = a.previous_authorization.clone();
             Phase::RolledBack
         };
-        let r = self.record(phase, now, if healthy { checks } else { 1 })?;
-        self.active = None;
-        Ok(r)
+        self.record(next, phase, now, if healthy { checks } else { 1 })
+            .await
     }
 }
 impl Executor for Controller {
-    fn execute(
+    async fn execute(
         &mut self,
         i: &Intent,
         ticket: &Signed<Admission>,
@@ -132,44 +166,49 @@ impl Executor for Controller {
         if a.intent != i.digest().map_err(|_| Veto::Drift)? || a.expires != i.binding().expires {
             return Err(Veto::Drift);
         }
-        if self.receipts.contains_key(&a.intent) {
+        if self.state.receipts.contains_key(&a.intent) {
             return Err(Veto::Replay);
         }
         if view.paused || view.epoch != a.epoch || a.epoch != i.task().epoch {
             return Err(Veto::Stopped);
         }
-        if a.fence != view.fence || a.fence <= self.last_fence {
+        if a.fence != view.fence || a.fence <= self.state.last_fence {
             return Err(Veto::Fence);
         }
-        if self.active.is_some() {
+        if self.state.active.is_some() {
             return Err(Veto::Busy);
         }
         self.snapshot.check(i, view.now)?;
         let Operation::Deploy(plan) = i.operation() else {
             return Err(Veto::State);
         };
-        if self.observed != plan.previous.artifact {
+        if self.state.observed != plan.previous.artifact {
             return Err(Veto::Drift);
         }
-        self.last_fence = a.fence;
-        let previous_authorization = self
+        let mut next = self.state.clone();
+        next.last_fence = a.fence;
+        let previous_authorization = next
             .authorized
             .replace((plan.source.commit.clone(), plan.desired.artifact));
-        self.active = Some(Active {
+        next.active = Some(Active {
             id: a.intent,
             fence: a.fence,
             expires: a.expires,
             started: view.now,
-            plan: plan.clone(),
+            previous: plan.previous.artifact,
+            desired: plan.desired.clone(),
             previous_authorization,
             soak: i.binding().obligations.soak_seconds,
             checks: i.binding().obligations.health_checks,
         });
-        self.observed = plan.desired.artifact;
-        self.record(Phase::Verifying, view.now, 0)
+        next.observed = plan.desired.artifact;
+        self.record(next, Phase::Verifying, view.now, 0).await
     }
     fn receipt(&self, id: Digest) -> Option<&Signed<Receipt>> {
-        self.receipts.get(&id)
+        if !self.journal.available {
+            return None;
+        }
+        self.state.receipts.get(&id)
     }
 }
 

@@ -41,3 +41,14 @@ Both fixes are proposals against the reviewed baseline. Neither is assumed in th
 4. **Before granting standing deployment**, require independent build, health and recovery evidence and test data compatibility. The new [passing_ci_does_not_authorize_main](../../crates/broker/src/tests/rollout.rs) demonstrates that a valid candidate cannot reuse an old ticket. The original test rejected stale CI. Neither test exercises a continuous real reconciler.
 
 No direct infrastructure, phone, credential, or live provider tests formed part of this review.
+
+## D17 implementation evidence · executor journal
+
+The original crash exercise retains the in-memory controller. The new
+`executor_restart_retains_fence_and_receipts` must discard controller
+state before health and again after the terminal commit. Reopen only an
+existing authenticated journal. Reject replay with an audited denial.
+`failed_executor_commit_has_no_effect` must preserve the prior revision
+when persistence fails. This exercise retains the synthetic signer and
+expected head outside the database. It cannot establish recovery after
+identity loss, independent backup rollback or physical disk failure.

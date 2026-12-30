@@ -16,6 +16,12 @@ pub enum Error {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Digest([u8; 32]);
+impl<'de> Deserialize<'de> for Digest {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(d)?;
+        Self::parse(&value).map_err(serde::de::Error::custom)
+    }
+}
 impl Digest {
     pub fn of(bytes: &[u8]) -> Self {
         Self(Sha256::digest(bytes).into())
@@ -128,12 +134,12 @@ pub struct Task {
     pub expires: u32,
     pub budget: u32,
 }
-#[derive(Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Deserialize, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SecretRef {
     pub name: String,
     pub version: String,
 }
-#[derive(Clone, Serialize, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Serialize, PartialEq, Eq)]
 pub struct Configuration {
     pub hash: Digest,
     pub secrets: BTreeSet<SecretRef>,
@@ -141,18 +147,18 @@ pub struct Configuration {
     pub ports: BTreeSet<u16>,
     pub routes: BTreeSet<String>,
 }
-#[derive(Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Copy, Serialize, PartialEq, Eq)]
 pub enum Migration {
     None,
     Reversible,
     Irreversible,
 }
-#[derive(Clone, Serialize, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Serialize, PartialEq, Eq)]
 pub struct Data {
     pub volumes: BTreeSet<String>,
     pub migration: Migration,
 }
-#[derive(Clone, Serialize, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Serialize, PartialEq, Eq)]
 pub struct Revision {
     pub artifact: Digest,
     pub config: Configuration,
@@ -369,7 +375,7 @@ pub struct Reply {
 }
 
 /// The executor accepts signed admissions and produces observations, never approval.
-#[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Copy, Serialize, Debug, PartialEq, Eq)]
 pub enum Phase {
     Proposed,
     Planned,
@@ -390,7 +396,7 @@ pub struct Admission {
     pub expires: u32,
     pub epoch: u32,
 }
-#[derive(Clone, Serialize)]
+#[derive(Deserialize, Clone, Serialize)]
 pub struct Receipt {
     pub intent: Digest,
     pub fence: i64,
@@ -399,7 +405,7 @@ pub struct Receipt {
     pub health_checks: u32,
     pub at: u32,
 }
-#[derive(Clone)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct Signed<T> {
     pub body: T,
     pub signature: Vec<u8>,
@@ -429,6 +435,6 @@ pub trait Executor {
         intent: &Intent,
         ticket: &Signed<Admission>,
         view: ExecutionView,
-    ) -> Result<Signed<Receipt>, Veto>;
+    ) -> impl Future<Output = Result<Signed<Receipt>, Veto>> + Send;
     fn receipt(&self, id: Digest) -> Option<&Signed<Receipt>>;
 }

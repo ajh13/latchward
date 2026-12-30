@@ -9,9 +9,10 @@ pub struct Simulation {
     verifier: Vec<u8>,
 }
 impl Simulation {
-    pub fn new(snapshot: Snapshot) -> Result<Self> {
+    pub async fn new(snapshot: Snapshot, path: &Path) -> Result<Self> {
         let issuer = Ed25519KeyPair::generate().map_err(|_| Error::Input)?;
-        let controller = Controller::new(snapshot, issuer.public_key().as_ref().to_vec())
+        let controller = Controller::new(snapshot, issuer.public_key().as_ref().to_vec(), path)
+            .await
             .map_err(|_| Error::Input)?;
         let verifier = controller.verifier();
         Ok(Self {
@@ -55,8 +56,8 @@ impl Simulation {
         a: &Signed<Admission>,
     ) -> Result<Phase> {
         b.phase(i, Phase::Executing).await?;
-        // Hold the serialized control view through pure, in-memory verification.
-        // No external IO runs under this lock.
+        // Hold the serialized control view through the bounded local journal commit.
+        // Lock order is broker then executor. No network access.
         let mut tx = b.begin().await?;
         let id = i.digest()?.hex();
         let (paused, epoch): (bool, u32) = sqlx::query_as("SELECT paused,epoch FROM control")
@@ -108,7 +109,7 @@ impl Simulation {
             .execute(&mut *tx)
             .await?;
         }
-        let outcome = self.controller.execute(i, a, view);
+        let outcome = self.controller.execute(i, a, view).await;
         tx.commit().await?;
         match outcome {
             Ok(receipt) => b.accept(i, &receipt).await,
@@ -127,6 +128,7 @@ impl Simulation {
         match self
             .controller
             .verify_health(id, b.now(), healthy, rollback)
+            .await
         {
             Ok(r) => b.accept(i, &r).await,
             Err(v) => b.veto(i, v).await,

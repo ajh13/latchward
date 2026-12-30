@@ -50,7 +50,9 @@ pub(super) async fn lab() -> Lab {
     f.b.enroll_resource(&snap.environment, true).await.unwrap();
     f.b.bind_service(&snap).await.unwrap();
     let session = right(&f.b, &peer, Verb::Deploy).await;
-    let sim = Simulation::new(snap).unwrap();
+    let sim = Simulation::new(snap, &f.dir.path().join("executor.db"))
+        .await
+        .unwrap();
     Lab {
         b: Arc::new(f.b),
         peer,
@@ -396,6 +398,7 @@ async fn crash_reconcile() {
             l.sim
                 .controller
                 .verify_health(i.digest().unwrap(), 16, ok, old())
+                .await
                 .unwrap();
         }
         l.clock.store(17, SeqCst);
@@ -530,6 +533,7 @@ async fn forged_signatures() {
         .sim
         .controller
         .verify_health(i.digest().unwrap(), 15, true, old())
+        .await
         .unwrap();
     receipt.signature[0] ^= 1;
     other
@@ -584,4 +588,87 @@ async fn rollback_preserves_last_authorized_revision() {
     assert_eq!(l.sim.controller.observed(), prior.1);
     assert_eq!(l.sim.controller.authorized(), Some(&prior));
     assert_eq!(l.sim.controller.executions(), 2);
+}
+
+#[tokio::test]
+async fn executor_restart_retains_fence_and_receipts() {
+    for healthy in [true, false] {
+        let mut l = lab().await;
+        let (i, ticket) = l.start().await;
+        l.sim.controller.restart().await.unwrap();
+        let replay = l.sim.execute(&l.b, &i, &ticket).await;
+        l.denied(replay, "replay").await;
+        l.clock.store(16, SeqCst);
+        let phase = l.sim.health(&l.b, &i, healthy, old()).await.unwrap();
+        l.sim.controller.restart().await.unwrap();
+        let receipt = l.sim.controller.receipt(i.digest().unwrap()).unwrap();
+        assert_eq!(receipt.body.phase, phase);
+        assert_eq!(
+            l.sim.controller.observed(),
+            if healthy {
+                snapshot().candidate.artifact
+            } else {
+                old()
+            }
+        );
+        assert_eq!(l.sim.controller.authorized().is_some(), healthy);
+        assert_eq!(l.sim.controller.executions(), 1);
+    }
+}
+
+#[tokio::test]
+async fn failed_executor_commit_has_no_effect() {
+    let mut l = lab().await;
+    let i = l.plan(1);
+    let ticket = l.ticket(&i).await;
+    let db = SqlitePool::connect_with(
+        SqliteConnectOptions::new().filename(l.dir.path().join("executor.db")),
+    )
+    .await
+    .unwrap();
+    sqlx::raw_sql(
+        "CREATE TRIGGER offline BEFORE INSERT ON journal BEGIN SELECT RAISE(ABORT,'offline'); END;",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let result = l.sim.execute(&l.b, &i, &ticket).await;
+    l.denied(result, "evidence").await;
+    l.sim.controller.restart().await.unwrap();
+    assert_eq!(l.sim.controller.executions(), 0);
+    assert_eq!(l.sim.controller.observed(), old());
+    assert!(l.sim.controller.authorized().is_none());
+    assert_eq!(l.sim.reconcile(&l.b, &i).await.unwrap(), Phase::Unknown);
+}
+
+#[tokio::test]
+async fn damaged_history_cannot_release_from_cache() {
+    let mut l = lab().await;
+    let (i, _) = l.start().await;
+    l.sim
+        .controller
+        .verify_health(i.digest().unwrap(), 16, true, old())
+        .await
+        .unwrap();
+    let db = SqlitePool::connect_with(
+        SqliteConnectOptions::new().filename(l.dir.path().join("executor.db")),
+    )
+    .await
+    .unwrap();
+    sqlx::raw_sql("DROP TRIGGER permanent; DELETE FROM journal WHERE seq=1")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(l.sim.controller.restart().await, Err(Veto::Evidence));
+    assert_eq!(l.sim.reconcile(&l.b, &i).await.unwrap(), Phase::Unknown);
+    assert_eq!(
+        l.b.timeline().await.unwrap().last().unwrap()["kind"],
+        "unknown"
+    );
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT active FROM admissions")
+            .fetch_one(&l.b.pool)
+            .await
+            .unwrap()
+    );
 }
