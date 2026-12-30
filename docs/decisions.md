@@ -47,3 +47,11 @@ Let the operator choose between a native provider API and a reviewed upstream MC
 The amendment governs implementation. It supersedes D08's indefinite duration and the wider GitHub catalog proposed in PR #3 (D11–12). Standing predicates expire. Only issue listing and freshly approved PR creation use the fixture GitHub adapter. Deployment authorization is a simulation. See the [seven release gates](v0.1-gates.md).
 
 The amendment references a separate review named `latchward-deployment-permissions-review.md`. Its source was unavailable at intake. Preserve it alongside D13 when supplied. The rationale in D13 is the available primary record.
+
+## v0.2 proposals for review
+
+These are open decisions. D13 still governs the fixture-only implementation.
+
+- [D14 · Which revision may run?](decisions/0014-revision-authority.md)
+- [D15 · When may staging update without a prompt?](decisions/0015-staging-grant.md)
+- [D16 · What happens to the incumbent broker?](decisions/0016-broker-transition.md)
