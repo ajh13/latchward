@@ -61,3 +61,4 @@ These are open decisions. D13 still governs the fixture-only implementation.
 ## Approved v0.2 designs
 
 - [D17 · Reclaiming a reservation after STOP](decisions/0017-stop-reconciliation.md)
+- [D18 · Authorize downstream effects and sensitive resources](decisions/0018-effect-closure.md)
