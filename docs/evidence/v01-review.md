@@ -163,3 +163,14 @@ Replacement stays disabled pending separate proof of revocation and audited
 operator attestation. A replacement must never inherit old authority or
 resolve historical Unknown. A broker with no surviving store requires
 fresh enrollment and grants. An unwitnessed tail remains outside this test.
+
+### Loss during a resume handoff
+
+Commit the handoff audit before executor access. Reacquire the broker
+writer after signing, reject a lost generation or superseded command,
+and keep that writer through local fence delivery and acknowledgement.
+If loss commits first, the pending resume cannot reach the executor.
+If delivery wins, the executor may resume before loss commits. Loss then
+advances the epoch and leaves STOP requested. This does not retract a
+previously applied resume or prove the unavailable executor is paused.
+As with seal, restructure this bounded local transaction before any RPC.

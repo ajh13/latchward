@@ -179,6 +179,11 @@ fn generation(issuer: Digest, verifier: &[u8]) -> Result<Digest> {
     ))?)
 }
 
+pub(super) struct Handoff {
+    key: Vec<u8>,
+    command: Signed<EpochFence>,
+}
+
 impl Simulation {
     pub fn generation(&self) -> Result<Digest> {
         generation(
@@ -189,6 +194,11 @@ impl Simulation {
 
     /// Fixture delivery step. Loss of either commit never opens the broker.
     pub async fn sync_control(&mut self, b: &Broker) -> Result<()> {
+        let pending = self.prepare_control(b).await?;
+        self.deliver_control(b, pending).await
+    }
+
+    pub(super) async fn prepare_control(&self, b: &Broker) -> Result<Handoff> {
         let mut tx = b.executor_tx(None).await?;
         let (epoch, paused, key): (u32, bool, Vec<u8>) = sqlx::query_as(
             "SELECT epoch,target_paused,verifier FROM control JOIN executor_control USING(id)",
@@ -210,10 +220,32 @@ impl Simulation {
             .map_err(|_| Error::Input)?
             .as_ref()
             .to_vec();
-        let response = self.controller.fence(&Signed { body, signature }).await;
+        Ok(Handoff {
+            key,
+            command: Signed { body, signature },
+        })
+    }
+
+    pub(super) async fn deliver_control(&mut self, b: &Broker, pending: Handoff) -> Result<()> {
+        let Handoff { key, command } = pending;
+        let body = command.body;
+        let EpochFence { epoch, paused, .. } = body;
+        // Audit and signing are complete. Serialize the bounded local fence
+        // with loss and STOP through ack commit. Never hold this across RPC.
         let mut tx = b.executor_tx(None).await?;
+        let current: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM control JOIN executor_control USING(id)
+             WHERE epoch=? AND target_paused=? AND issuer=? AND verifier=?)",
+        )
+        .bind(epoch)
+        .bind(paused)
+        .bind(body.broker.hex())
+        .bind(&key)
+        .fetch_one(&mut *tx)
+        .await?;
         let mut accepted = false;
-        if let Ok(r) = response
+        if current
+            && let Ok(r) = self.controller.fence(&command).await
             && r.body == body
             && verified(body, &key, &r.signature)?
         {

@@ -159,3 +159,57 @@ async fn loss_overrides_prior_ack_and_returning_journal() {
     );
     held(&l.b).await;
 }
+
+#[tokio::test]
+async fn loss_mid_resume_handoff_prevents_stale_unpause() {
+    let mut l = lab().await;
+    let (r, _) = review(l.b.clone(), l.plan(1));
+    l.b.stop().await.unwrap();
+    l.sim.sync_control(&l.b).await.unwrap();
+    assert_eq!(r.summary().await.unwrap()["control"], "STOP effective");
+    let paused = l.sim.controller.checkpoint().unwrap();
+    l.b.resume().await.unwrap();
+    let pending = l.sim.prepare_control(&l.b).await.unwrap();
+    assert_eq!(r.summary().await.unwrap()["control"], "Resume requested");
+    l.b.record_executor_loss(l.sim.generation().unwrap(), incident())
+        .await
+        .unwrap();
+    assert_eq!(r.summary().await.unwrap()["control"], "STOP requested");
+    assert!(matches!(
+        l.sim.deliver_control(&l.b, pending).await,
+        Err(Error::Refused(Decision::Denied))
+    ));
+    let events = l.b.timeline().await.unwrap();
+    let tail = &events[events.len() - 3..];
+    assert_eq!(tail[0]["kind"], "epoch_handoff");
+    assert_eq!(tail[1]["kind"], "executor_lost");
+    assert_eq!(tail[2]["kind"], "executor_quarantined");
+    assert_eq!(tail[2]["result"], "Denied");
+    assert_eq!(r.summary().await.unwrap()["control"], "STOP requested");
+    l.sim.controller.restart().await.unwrap();
+    // A resume would have appended a new state even if the broker refused its ack.
+    assert_eq!(l.sim.controller.checkpoint().unwrap(), paused);
+}
+
+#[tokio::test]
+async fn newer_stop_supersedes_prepared_resume_before_delivery() {
+    let mut l = lab().await;
+    l.b.stop().await.unwrap();
+    l.sim.sync_control(&l.b).await.unwrap();
+    let paused = l.sim.controller.checkpoint().unwrap();
+    l.b.resume().await.unwrap();
+    let pending = l.sim.prepare_control(&l.b).await.unwrap();
+    l.b.stop().await.unwrap();
+    assert!(matches!(
+        l.sim.deliver_control(&l.b, pending).await,
+        Err(Error::Refused(Decision::Denied))
+    ));
+    assert_eq!(l.sim.controller.checkpoint().unwrap(), paused);
+    let events = l.b.timeline().await.unwrap();
+    let denied = events.last().unwrap();
+    assert_eq!(denied["kind"], "epoch_rejected");
+    assert_eq!(denied["result"], "Denied");
+    l.sim.sync_control(&l.b).await.unwrap();
+    let (r, _) = review(l.b.clone(), l.plan(1));
+    assert_eq!(r.summary().await.unwrap()["control"], "STOP effective");
+}
