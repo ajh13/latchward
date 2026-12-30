@@ -2,7 +2,7 @@
 
 30 December 2026 UTC · Preliminary US search · No reservations, registrations or purchases
 
-**Keep the working name provisional.** StackForge Studios already distributes [Latchward: Nonogram Logic](https://play.google.com/store/apps/details?id=com.stackforgestudios.latchward) and lists it on its [product site](https://www.stackforgestudios.com/products/latchward/). That creates a search and software naming collision even though the game and access gateway serve different purposes. The matching .com is also taken. No relationship between the two is assumed.
+**Keep the working name provisional.** The matching .com is taken. There is also evidence of earlier software use. Older indexed copies of StackForge Studios’ listing showed the game title *Latchward: Nonogram Logic*. A direct check on the date above found **Twinlatch** on both [Google Play](https://play.google.com/store/apps/details?id=com.stackforgestudios.latchward) and the [publisher’s product page](https://stackforgestudios.com/products/latchward/). The Android package ID `com.stackforgestudios.latchward` and publisher URL retain the name. Treat this as a historical search collision. Continued trademark use, rights and any connection to the .com registrant remain unverified.
 
 ## Federal marks
 
