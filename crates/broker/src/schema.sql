@@ -52,3 +52,8 @@ CREATE TABLE IF NOT EXISTS synthetic_admin (
 CREATE TABLE IF NOT EXISTS deployment_scope (
     service TEXT PRIMARY KEY, environment TEXT NOT NULL, repository TEXT NOT NULL
 );
+-- One pinned synthetic executor. Resume stays locally paused until acknowledged.
+CREATE TABLE IF NOT EXISTS executor_control (
+    id INTEGER PRIMARY KEY CHECK(id=1), verifier BLOB NOT NULL,
+    issuer TEXT NOT NULL, target_paused INTEGER NOT NULL, acknowledged INTEGER NOT NULL, receipt BLOB
+);

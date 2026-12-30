@@ -129,7 +129,7 @@ impl Review {
             ),
         ));
         Ok(
-            json!({"hash":i.digest()?,"action":action,"target":self.target(),"fields":fields,"status":format!("{d:?}"),"lane":i.lane(),"expires":i.binding().expires,"details":i}),
+            json!({"control":Broker::control_status(&mut db).await?,"hash":i.digest()?,"action":action,"target":self.target(),"fields":fields,"status":format!("{d:?}"),"lane":i.lane(),"expires":i.binding().expires,"details":i}),
         )
     }
     pub(crate) async fn start(
@@ -201,11 +201,12 @@ impl Review {
             Some(c) if c.epoch != epoch => Decision::Stopped,
             _ if !verified => Decision::Denied,
             _ if action != Action::Approve => {
-                sqlx::query("UPDATE control SET paused=?,epoch=epoch+1")
-                    .bind(action == Action::Stop)
-                    .execute(&mut *tx)
-                    .await?;
-                Decision::Allow
+                let request = if action == Action::Stop {
+                    ControlRequest::Stop
+                } else {
+                    ControlRequest::Resume
+                };
+                Broker::request_control(&mut tx, request).await?
             }
             _ => {
                 let status = self.status(&mut tx).await?;

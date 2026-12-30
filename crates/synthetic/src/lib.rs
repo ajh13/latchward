@@ -29,6 +29,7 @@ pub struct Controller {
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct State {
+    control: EpochFence,
     current: Revision,
     last_fence: i64,
     active: Option<Active>,
@@ -42,7 +43,14 @@ impl Controller {
         issuer: Vec<u8>,
         path: &std::path::Path,
     ) -> Result<Self, Veto> {
+        let signer = Ed25519KeyPair::generate().map_err(|_| Veto::Signature)?;
         let state = State {
+            control: EpochFence {
+                broker: Digest::of(&issuer),
+                executor: Digest::of(signer.public_key().as_ref()),
+                epoch: 1,
+                paused: false,
+            },
             current: snapshot.current.clone(),
             last_fence: 0,
             active: None,
@@ -50,7 +58,7 @@ impl Controller {
             authorized: None,
             observed: snapshot.current.artifact,
         };
-        let signer = Ed25519KeyPair::generate().map_err(|_| Veto::Signature)?;
+
         let mut journal = journal::Journal::create(path).await?;
         journal.append(&state, &signer).await?;
         Ok(Self {
@@ -169,7 +177,12 @@ impl Executor for Controller {
         if self.state.receipts.contains_key(&a.intent) {
             return Err(Veto::Replay);
         }
-        if view.paused || view.epoch != a.epoch || a.epoch != i.task().epoch {
+        if self.state.control.paused
+            || self.state.control.epoch != a.epoch
+            || view.paused
+            || view.epoch != a.epoch
+            || a.epoch != i.task().epoch
+        {
             return Err(Veto::Stopped);
         }
         if a.fence != view.fence || a.fence <= self.state.last_fence {
@@ -213,3 +226,50 @@ impl Executor for Controller {
 }
 
 pub mod scenario;
+
+impl Controller {
+    /// Only a broker-authenticated transition can advance the local fence.
+    /// A repeated request after a lost reply returns the same acknowledgement.
+    pub async fn fence(
+        &mut self,
+        command: &Signed<EpochFence>,
+    ) -> Result<Signed<EpochFence>, Veto> {
+        let body = command.body;
+        let msg = canonical(&("epoch-request-v1", body)).map_err(|_| Veto::Signature)?;
+        UnparsedPublicKey::new(&ED25519, &self.issuer)
+            .verify(&msg, &command.signature)
+            .map_err(|_| Veto::Signature)?;
+        let prior = self.state.control;
+        if !self.journal.available
+            || body.broker != prior.broker
+            || body.executor != prior.executor
+            || body.epoch < prior.epoch
+            || (body.epoch == prior.epoch && body != prior)
+        {
+            return Err(Veto::Stopped);
+        }
+        // A restore may jump forward to a more restrictive epoch. Reopening
+        // requires the immediate successor of a durable pause. Exact retries
+        // above the same signed head can still recover a lost response.
+        if body != prior
+            && !body.paused
+            && (!prior.paused || prior.epoch.checked_add(1) != Some(body.epoch))
+        {
+            return Err(Veto::Stopped);
+        }
+        if body != prior {
+            let mut next = self.state.clone();
+            next.control = body;
+            self.journal.append(&next, &self.signer).await?;
+            self.state = next;
+        }
+        let msg = canonical(&("epoch-receipt-v1", body)).map_err(|_| Veto::Signature)?;
+        let signature = self
+            .signer
+            .try_sign(&msg)
+            .map_err(|_| Veto::Signature)?
+            .as_ref()
+            .to_vec();
+        Ok(Signed { body, signature })
+    }
+}

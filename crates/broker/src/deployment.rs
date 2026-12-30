@@ -5,16 +5,44 @@ use latchward_synthetic::{Controller, Snapshot};
 
 pub struct Simulation {
     pub controller: Controller,
-    issuer: Ed25519KeyPair,
+    pub(super) issuer: Ed25519KeyPair,
     verifier: Vec<u8>,
 }
 impl Simulation {
-    pub async fn new(snapshot: Snapshot, path: &Path) -> Result<Self> {
+    pub async fn new(b: &Broker, snapshot: Snapshot, path: &Path) -> Result<Self> {
         let issuer = Ed25519KeyPair::generate().map_err(|_| Error::Input)?;
         let controller = Controller::new(snapshot, issuer.public_key().as_ref().to_vec(), path)
             .await
             .map_err(|_| Error::Input)?;
         let verifier = controller.verifier();
+        let mut tx = b.begin().await?;
+        // Only an initial fixture generation may enroll. No automatic replacement.
+        let bound = sqlx::query(
+            "INSERT OR IGNORE INTO executor_control(id,verifier,issuer,target_paused,acknowledged)
+             SELECT 1,?,?,0,1 FROM control WHERE paused=0 AND epoch=1
+             AND NOT EXISTS(SELECT 1 FROM rollouts)",
+        )
+        .bind(&verifier)
+        .bind(Digest::of(issuer.public_key().as_ref()).hex())
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            == 1;
+        b.event(
+            &mut tx,
+            None,
+            "executor_bind",
+            if bound {
+                Decision::Allow
+            } else {
+                Decision::Denied
+            },
+        )
+        .await?;
+        tx.commit().await?;
+        if !bound {
+            return Err(Error::Refused(Decision::Denied));
+        }
         Ok(Self {
             controller,
             issuer,

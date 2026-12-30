@@ -169,7 +169,7 @@ async fn harness(dir: &std::path::Path, clock: fn() -> u32) -> Result<Router, Fa
         .authenticate(&p, &h, Verb::Deploy, &snapshot.service)
         .await?;
     let intent = snapshot.plan(s.task().clone(), Digest::of(b"single fixture"), expires)?;
-    let sim = Simulation::new(snapshot, &dir.join("executor.db")).await?;
+    let sim = Simulation::new(&b, snapshot, &dir.join("executor.db")).await?;
     if !matches!(
         sim.admit(&b, &s, &intent).await,
         Err(Error::Refused(Decision::Pending))
