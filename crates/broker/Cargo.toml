@@ -28,6 +28,7 @@ latchward-github = {path="../github"}
 latchward-synthetic = {path="../synthetic"}
 
 [dev-dependencies]
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 tokio = {version = "1",features = ["rt","macros","net"]}
 tempfile = "3"
 rcgen = {version="0.14",default-features=false,features=["aws_lc_rs"]}

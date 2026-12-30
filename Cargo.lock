@@ -1733,6 +1733,7 @@ dependencies = [
  "latchward-github",
  "latchward-mcp",
  "latchward-synthetic",
+ "proptest",
  "rcgen",
  "rustls",
  "serde",

@@ -139,9 +139,66 @@ struct Frame {
     method: String,
     params: Call,
 }
+// Keep control messages typed too. A Value-only fallback loses duplicate keys.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Empty {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Client {
+    name: String,
+    version: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Initialize {
+    protocol_version: String,
+    client_info: Client,
+    #[serde(rename = "capabilities")]
+    _capabilities: Empty,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "method", deny_unknown_fields)]
+enum Control {
+    #[serde(rename = "tools/list")]
+    List {
+        jsonrpc: String,
+        id: u32,
+        #[serde(default, rename = "params")]
+        _params: Empty,
+    },
+    #[serde(rename = "notifications/initialized")]
+    Ready {
+        jsonrpc: String,
+        #[serde(default, rename = "params")]
+        _params: Empty,
+    },
+    #[serde(rename = "initialize")]
+    Init {
+        jsonrpc: String,
+        id: u32,
+        params: Initialize,
+    },
+}
+
 /// Validate before rmcp converts raw JSON to maps and loses duplicate keys.
 pub fn valid_frame(bytes: &[u8]) -> bool {
     if bytes.len() > 8192 {
+        return false;
+    }
+    // Serde accepts positional arrays for structs and null for absent Options.
+    // This profile has only named objects with string values and a numeric id.
+    fn named(v: &Value) -> bool {
+        match v {
+            Value::Object(fields) => fields.values().all(named),
+            Value::String(_) | Value::Number(_) => true,
+            _ => false,
+        }
+    }
+    if !serde_json::from_slice::<Value>(bytes).is_ok_and(|v| named(&v)) {
         return false;
     }
     if let Ok(f) = serde_json::from_slice::<Frame>(bytes) {
@@ -150,12 +207,22 @@ pub fn valid_frame(bytes: &[u8]) -> bool {
             && f.method == "tools/call"
             && f.params.arguments.parse(&f.params.name).is_some();
     }
-    serde_json::from_slice::<Value>(bytes).is_ok_and(|v| {
-        matches!(
-            v["method"].as_str(),
-            Some("tools/list" | "initialize" | "notifications/initialized")
-        )
-    })
+    match serde_json::from_slice::<Control>(bytes) {
+        Ok(Control::List { jsonrpc, id, .. }) => jsonrpc == "2.0" && id <= i32::MAX as u32,
+        Ok(Control::Ready { jsonrpc, .. }) => jsonrpc == "2.0",
+        Ok(Control::Init {
+            jsonrpc,
+            id,
+            params,
+        }) => {
+            jsonrpc == "2.0"
+                && id <= i32::MAX as u32
+                && !params.protocol_version.is_empty()
+                && !params.client_info.name.is_empty()
+                && !params.client_info.version.is_empty()
+        }
+        Err(_) => false,
+    }
 }
 async fn guard<E: Endpoint>(e: Arc<E>, req: Http<Body>, next: Next) -> Response {
     let (parts, body) = req.into_parts();
