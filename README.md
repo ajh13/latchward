@@ -19,13 +19,10 @@ A separate **synthetic deployment experiment** exercises effect classification, 
 
 Use Rustup with the [pinned toolchain](rust-toolchain.toml), a native C build toolchain, Python 3.10+ with SQLite, and Node with npm for compiling the embedded UI. Dependency installation needs package registry access. Tests use local fixtures.
 
+The pinned compiler is also the tested minimum (MSRV). Update the workspace minimum and toolchain together. CI runs this same command, including locked workspace tests and Rust documentation examples. After fetching dependencies, Rust checks run offline.
+
 ```sh
-(cd ui && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
-python3 scripts/check.py
-cargo fmt --all --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
-git diff --check
+sh scripts/quality.sh
 ```
 
 Run `cargo test --locked -p latchward-broker compromised_agent` to reproduce the [incident exercise](docs/evidence/incident.md). For the final operator check, use the [loopback review exercise](docs/v0.1-gates.md#phone-exercise). The Rust example binary embeds the assets and requires no Node process at runtime.

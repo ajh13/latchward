@@ -1,4 +1,5 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+// Test fixtures fail immediately on setup errors. Production paths must return typed errors.
+#![allow(clippy::unwrap_used)]
 use super::*;
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 const PERMIT: &str = "permit(principal, action, resource);";
