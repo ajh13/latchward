@@ -7,6 +7,8 @@ import json, subprocess, sys
 packages = json.load(sys.stdin)["packages"]
 compiler = subprocess.check_output(["rustc", "--version"], text=True).split()[1]
 for package in packages:
+    if package["name"] != "latchward-mcp" and any(d["name"] == "rmcp" for d in package["dependencies"]):
+        sys.exit(package["name"] + " imports rmcp outside the inbound adapter")
     if package["rust_version"] != compiler:
         sys.exit(package["name"] + f" must declare the tested MSRV {compiler}")
 '
