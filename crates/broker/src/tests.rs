@@ -1,4 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+mod walkthrough;
+
 use super::*;
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 const PERMIT: &str = "permit(principal, action, resource);";
