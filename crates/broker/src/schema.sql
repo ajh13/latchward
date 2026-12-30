@@ -41,3 +41,14 @@ CREATE TABLE IF NOT EXISTS requests (
 CREATE TABLE IF NOT EXISTS frames (
     sender TEXT PRIMARY KEY, minute INTEGER NOT NULL, hits INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS rollouts (
+    intent TEXT PRIMARY KEY REFERENCES admissions(intent),
+    commit_id TEXT NOT NULL, artifact TEXT NOT NULL, verifier BLOB NOT NULL,
+    phase TEXT NOT NULL, receipt TEXT
+);
+CREATE TABLE IF NOT EXISTS synthetic_admin (
+    action TEXT PRIMARY KEY, change_digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS deployment_scope (
+    service TEXT PRIMARY KEY, environment TEXT NOT NULL, repository TEXT NOT NULL
+);
