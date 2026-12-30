@@ -1,6 +1,6 @@
 # D19 · Independent custody of audit evidence
 
-Direction approved with amendments · Implementation pending · Synthetic witness only · Supersedes nothing
+Approved · Implementation pending · Synthetic witness only · Supersedes nothing
 
 ## What the current copy proves
 

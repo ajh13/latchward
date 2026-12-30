@@ -40,8 +40,6 @@ An operator can authorize a named enrollment to perform specific actions on a re
 
 Require a durable, unsampled [audit trail](audit.md) for access decisions, data release, effects and administrative changes. An operator must be able to identify the authority, affected resource, evidence of delivery and any gaps after suspected compromise. Keep content and credentials out of logs. Verify results against independent evidence before trusting a compromised broker's account. Make the incident exercise a gate for the first deployment.
 
-Related proposal for review · [D19 · Independent custody of audit evidence](decisions/0019-audit-custody.md)
-
 ## D10 · Proposed · One agent endpoint, reviewed upstream connections
 
 Let the operator choose between a native provider API and a reviewed upstream MCP tool per action. Keep connection credentials separate from grants. Prefer an installation-scoped App for ongoing GitHub automation and permit a narrowly scoped, expiring PAT only at the executor for a verified destination. Start upstream MCP with a read-only mapping. Revisit broader support after [T11](plan.md) demonstrates isolation, auditability and safe failure on tool changes.
@@ -59,3 +57,9 @@ These are open decisions. D13 still governs the fixture-only implementation.
 - [D14 · Which revision may run?](decisions/0014-revision-authority.md)
 - [D15 · When may staging update without a prompt?](decisions/0015-staging-grant.md)
 - [D16 · What happens to the incumbent broker?](decisions/0016-broker-transition.md)
+
+## Approved v0.2 designs
+
+- [D17 · Reclaiming a reservation after STOP](decisions/0017-stop-reconciliation.md)
+- [D18 · Authorize downstream effects and sensitive resources](decisions/0018-effect-closure.md)
+- [D19 · Independent custody of audit evidence](decisions/0019-audit-custody.md)
