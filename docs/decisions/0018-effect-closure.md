@@ -1,6 +1,6 @@
 # D18 · Authorize downstream effects and sensitive resources
 
-Direction approved with amendments · Implementation pending · Synthetic fixtures only · Supersedes nothing
+Approved · Implementation pending · Synthetic fixtures only · Supersedes nothing
 
 ## Why the root operation is insufficient
 

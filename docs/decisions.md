@@ -50,8 +50,6 @@ The amendment governs implementation. It supersedes D08's indefinite duration an
 
 The amendment references a separate review named `latchward-deployment-permissions-review.md`. Its source was unavailable at intake. Preserve it alongside D13 when supplied. The rationale in D13 is the available primary record.
 
-Related proposal for review · [D18 · Authorize downstream effects and sensitive resources](decisions/0018-effect-closure.md)
-
 ## v0.2 proposals for review
 
 These are open decisions. D13 still governs the fixture-only implementation.
@@ -59,3 +57,8 @@ These are open decisions. D13 still governs the fixture-only implementation.
 - [D14 · Which revision may run?](decisions/0014-revision-authority.md)
 - [D15 · When may staging update without a prompt?](decisions/0015-staging-grant.md)
 - [D16 · What happens to the incumbent broker?](decisions/0016-broker-transition.md)
+
+## Approved v0.2 designs
+
+- [D17 · Reclaiming a reservation after STOP](decisions/0017-stop-reconciliation.md)
+- [D18 · Authorize downstream effects and sensitive resources](decisions/0018-effect-closure.md)
