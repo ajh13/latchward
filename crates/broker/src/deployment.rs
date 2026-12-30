@@ -10,10 +10,25 @@ pub struct Simulation {
 }
 impl Simulation {
     pub async fn new(b: &Broker, snapshot: Snapshot, path: &Path) -> Result<Self> {
+        let signer = Ed25519KeyPair::generate().map_err(|_| Error::Input)?;
+        Self::with_identity(b, snapshot, path, signer).await
+    }
+
+    pub(super) async fn with_identity(
+        b: &Broker,
+        snapshot: Snapshot,
+        path: &Path,
+        signer: Ed25519KeyPair,
+    ) -> Result<Self> {
         let issuer = Ed25519KeyPair::generate().map_err(|_| Error::Input)?;
-        let controller = Controller::new(snapshot, issuer.public_key().as_ref().to_vec(), path)
-            .await
-            .map_err(|_| Error::Input)?;
+        let controller = Controller::with_identity(
+            snapshot,
+            issuer.public_key().as_ref().to_vec(),
+            path,
+            signer,
+        )
+        .await
+        .map_err(|_| Error::Input)?;
         let verifier = controller.verifier();
         let mut tx = b.begin().await?;
         // Only an initial fixture generation may enroll. No automatic replacement.
@@ -49,6 +64,61 @@ impl Simulation {
             verifier,
         })
     }
+    /// Reopen a held synthetic reservation without issuing another ticket.
+    pub async fn recover(
+        b: &Broker,
+        i: &Intent,
+        snapshot: Snapshot,
+        path: &Path,
+        issuer: Ed25519KeyPair,
+        signer: Ed25519KeyPair,
+        expected: Digest,
+    ) -> Result<Self> {
+        b.phase(i, Phase::Unknown).await?;
+        if !matches!(i.operation(), Operation::Deploy(plan)
+            if plan.service == snapshot.service
+                && plan.environment == snapshot.environment
+                && plan.source.repository == snapshot.source.repository)
+        {
+            return b.veto(i, Veto::Evidence).await;
+        }
+        let verifier = signer.public_key().as_ref().to_vec();
+        let broker = issuer.public_key().as_ref().to_vec();
+        let mut tx = b.begin().await?;
+        let floor: Option<u32> = sqlx::query_scalar(
+            "SELECT e.acknowledged FROM executor_control e JOIN rollouts r ON r.verifier=e.verifier
+             JOIN admissions a ON a.intent=r.intent
+             WHERE a.active AND a.intent=? AND e.issuer=? AND e.verifier=?",
+        )
+        .bind(i.digest()?.hex())
+        .bind(Digest::of(&broker).hex())
+        .bind(&verifier)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(floor) = floor else {
+            tx.rollback().await?;
+            return b.veto(i, Veto::Signature).await;
+        };
+        // Same local writer ordering as dispatch. No RPC or live provider.
+        let loaded = Controller::load(snapshot, broker, path, signer, expected, floor).await;
+        match loaded {
+            Ok(controller) => {
+                b.event(&mut tx, Some(i), "executor_load", Decision::Allow)
+                    .await?;
+                tx.commit().await?;
+                Ok(Self {
+                    controller,
+                    issuer,
+                    verifier,
+                })
+            }
+            Err(v) => {
+                tx.rollback().await?;
+                b.veto(i, v).await
+            }
+        }
+    }
+
     pub async fn admit(&self, b: &Broker, s: &Session, i: &Intent) -> Result<Signed<Admission>> {
         b.phase(i, Phase::Proposed).await?;
         if let Err(v) = self.controller.snapshot.check(i, b.now()) {

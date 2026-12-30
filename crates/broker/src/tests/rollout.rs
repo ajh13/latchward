@@ -44,15 +44,21 @@ async fn right(b: &Broker, p: &Peer, verb: Verb) -> Session {
     b.authenticate(p, &h, verb, &r).await.unwrap()
 }
 pub(super) async fn lab() -> Lab {
+    lab_with(None).await
+}
+async fn lab_with(identity: Option<aws_lc_rs::signature::Ed25519KeyPair>) -> Lab {
     let (f, peer, _) = enrolled().await;
     let snap = snapshot();
     f.b.enroll_resource(&snap.service, true).await.unwrap();
     f.b.enroll_resource(&snap.environment, true).await.unwrap();
     f.b.bind_service(&snap).await.unwrap();
     let session = right(&f.b, &peer, Verb::Deploy).await;
-    let sim = Simulation::new(&f.b, snap, &f.dir.path().join("executor.db"))
-        .await
-        .unwrap();
+    let path = f.dir.path().join("executor.db");
+    let sim = match identity {
+        Some(signer) => Simulation::with_identity(&f.b, snap, &path, signer).await,
+        None => Simulation::new(&f.b, snap, &path).await,
+    }
+    .unwrap();
     Lab {
         b: Arc::new(f.b),
         peer,
@@ -1039,3 +1045,4 @@ async fn stale_reconcile_preserves_never_started() {
     );
     assert_eq!(l.sim.controller.executions(), 0);
 }
+mod cold_start;

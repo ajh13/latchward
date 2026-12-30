@@ -47,7 +47,7 @@ No direct infrastructure, phone, credential, or live provider tests formed part 
 The original crash exercise retains the controller. In the same process,
 `executor_restart_retains_fence_and_receipts` reloads authenticated journal
 state before health and again after the terminal commit. It checks an
-audited replay denial. No cold-start loader exists.
+audited replay denial.
 `failed_executor_commit_has_no_effect` must preserve the prior revision
 when persistence fails. This exercise retains the synthetic signer and
 expected head outside the database. It cannot establish recovery after
@@ -103,3 +103,31 @@ reservation is active it refuses to issue a new seal, even for a different
 slot. The waiting reservation stays fenced until the active operation
 finishes or is reconciled and a repair pass obtains the proof. There is no
 guaranteed wait bound or timeout release.
+
+### Re-audit limits
+
+- A broker-signed future pause can move the executor ahead of the broker.
+  Resume then fails closed until restore or quarantine advances the broker
+  past that epoch. An unsigned command cannot cause this wedge.
+- For other inconsistent control rows, `control_status` trusts the local
+  paused bit for display. The executor still fences starts independently.
+- Repeating STOP while requested advances the epoch, invalidating outstanding
+  acknowledgements. Only verified effective STOP is idempotent.
+- `seal` holds the broker writer transaction while awaiting the local
+  executor. Before any RPC, commit preparation, wait outside the lock, then
+  revalidate the exact reservation and control state in a new transaction.
+- A STOP seal requires a strictly newer executor epoch, even after resume.
+  It need not observe `paused=true`. Monotone epochs permanently invalidate
+  the ticket. The executor must still prove absence of a start and consume
+  its fence.
+
+### Cold-start trust boundary
+
+An older signed prefix can omit a start. Trust a fixture checkpoint held
+outside the journal, binding the slot, inventory generations, sequence and
+last signature. Verify every link under the independently established
+executor identity and check both generation pins before exposing any state.
+On missing or inconsistent evidence, audit the failed lookup and leave the
+slot held. Never infer loss, authorize a new generation or create a database
+on this path. The fixture assumes a single writer and an exact external pin.
+Losing that pin, including a crash before its handoff, precludes recovery.

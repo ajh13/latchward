@@ -45,6 +45,15 @@ impl Controller {
         path: &std::path::Path,
     ) -> Result<Self, Veto> {
         let signer = Ed25519KeyPair::generate().map_err(|_| Veto::Signature)?;
+        Self::with_identity(snapshot, issuer, path, signer).await
+    }
+
+    pub async fn with_identity(
+        snapshot: Snapshot,
+        issuer: Vec<u8>,
+        path: &std::path::Path,
+        signer: Ed25519KeyPair,
+    ) -> Result<Self, Veto> {
         let state = State {
             control: EpochFence {
                 broker: Digest::of(&issuer),
@@ -71,6 +80,40 @@ impl Controller {
             state,
         })
     }
+    /// Capture at a trusted fixture commit. Never obtain this pin from a recovery candidate.
+    pub fn checkpoint(&self) -> Result<Digest, Veto> {
+        self.journal.checkpoint(&self.snapshot)
+    }
+
+    /// Reconstruct from independent fixture inputs. No enrollment or empty-store fallback.
+    pub async fn load(
+        mut snapshot: Snapshot,
+        issuer: Vec<u8>,
+        path: &std::path::Path,
+        signer: Ed25519KeyPair,
+        expected: Digest,
+        acknowledged: u32,
+    ) -> Result<Self, Veto> {
+        let verifier = signer.public_key().as_ref();
+        let (journal, state) = journal::Journal::load(path, verifier, &snapshot, expected).await?;
+        if state.control.broker != Digest::of(&issuer)
+            || state.control.executor != Digest::of(verifier)
+        {
+            return Err(Veto::Signature);
+        }
+        if state.control.epoch < acknowledged {
+            return Err(Veto::Stopped);
+        }
+        snapshot.current = state.current.clone();
+        Ok(Self {
+            snapshot,
+            issuer,
+            signer,
+            journal,
+            state,
+        })
+    }
+
     /// Reload durable state with the same trusted synthetic identity.
     pub async fn restart(&mut self) -> Result<(), Veto> {
         let verifier = self.verifier();
