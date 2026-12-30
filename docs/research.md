@@ -47,4 +47,4 @@ The [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/L
 
 Follow [GitHub workflow security guidance](https://docs.github.com/en/actions/reference/security/secure-use) for immutable action pins, minimal permissions and untrusted contributions. Run pull requests on disposable hosted runners without secrets. Require explicit human authorization for release actions. Keep [private reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately) available.
 
-A preliminary name search found an unrelated [Latchward puzzle game](https://www.stackforgestudios.com/products/latchward/). This is a naming collision. No trademark, domain, organization or package availability conclusion follows. Resolve those questions before branding a release.
+A preliminary name search found an unrelated [Latchward puzzle game](https://www.stackforgestudios.com/products/latchward/). This is a naming collision. The [follow-up name screen](evidence/name-screen.md) records USPTO searches, related marks, domain records and package and account lookups. Clearance remains open.
