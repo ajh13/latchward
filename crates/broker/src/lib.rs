@@ -195,6 +195,53 @@ impl Broker {
         tx.commit().await?;
         Ok(())
     }
+    async fn inventory_status(db: &mut Db, resource: &Inventory) -> Result<Decision> {
+        let Some((binding, enabled)) = sqlx::query_as::<_, (String, bool)>(
+            "SELECT binding,enabled FROM inventory WHERE name=?",
+        )
+        .bind(&resource.name)
+        .fetch_optional(&mut *db)
+        .await?
+        else {
+            return Ok(Decision::UnknownResource);
+        };
+        if !enabled {
+            return Ok(Decision::Disabled);
+        }
+        if binding != hash(resource)?.hex() {
+            return Ok(Decision::Stale);
+        }
+        Ok(Decision::Allow)
+    }
+    async fn scope_status(db: &mut Db, i: &Intent) -> Result<Decision> {
+        let target = Self::inventory_status(db, &i.task().target).await?;
+        if target != Decision::Allow {
+            return Ok(target);
+        }
+        if let Operation::Deploy(plan) = i.operation() {
+            let pair: Option<(String, String)> = sqlx::query_as(
+                "SELECT environment,repository FROM deployment_scope WHERE service=?",
+            )
+            .bind(hash(&i.task().target)?.hex())
+            .fetch_optional(&mut *db)
+            .await?;
+            if pair
+                != Some((
+                    hash(&plan.environment)?.hex(),
+                    hash(&plan.source.repository)?.hex(),
+                ))
+            {
+                return Ok(Decision::Stale);
+            }
+            for dependency in [&plan.environment, &plan.source.repository] {
+                let decision = Self::inventory_status(db, dependency).await?;
+                if decision != Decision::Allow {
+                    return Ok(decision);
+                }
+            }
+        }
+        Ok(Decision::Allow)
+    }
     async fn check(&self, db: &mut Db, i: &Intent) -> Result<Decision> {
         let t = i.task();
         let now = self.now();
@@ -211,37 +258,11 @@ impl Broker {
         if now >= t.expires || now >= i.binding().expires {
             return Ok(Decision::Expired);
         }
-        let Some((binding, enabled)) = sqlx::query_as::<_, (String, bool)>(
-            "SELECT binding,enabled FROM inventory WHERE name=?",
-        )
-        .bind(&t.target.name)
-        .fetch_optional(&mut *db)
-        .await?
-        else {
-            return Ok(Decision::UnknownResource);
-        };
-        if !enabled {
-            return Ok(Decision::Disabled);
+        let scope = Self::scope_status(db, i).await?;
+        if scope != Decision::Allow {
+            return Ok(scope);
         }
-        if binding != hash(&t.target)?.hex() {
-            return Ok(Decision::Stale);
-        }
-        if let Operation::Deploy(plan) = i.operation() {
-            let pair: Option<(String, String)> = sqlx::query_as(
-                "SELECT environment,repository FROM deployment_scope WHERE service=?",
-            )
-            .bind(&binding)
-            .fetch_optional(&mut *db)
-            .await?;
-            if pair
-                != Some((
-                    hash(&plan.environment)?.hex(),
-                    hash(&plan.source.repository)?.hex(),
-                ))
-            {
-                return Ok(Decision::Stale);
-            }
-        }
+        let binding = hash(&t.target)?.hex();
         let Some(g) = sqlx::query("SELECT * FROM grants WHERE id=?")
             .bind(&t.grant)
             .fetch_optional(&mut *db)

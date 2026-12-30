@@ -62,13 +62,34 @@ impl Simulation {
         let (paused, epoch): (bool, u32) = sqlx::query_as("SELECT paused,epoch FROM control")
             .fetch_one(&mut *tx)
             .await?;
-        let fence=sqlx::query_scalar("SELECT a.fence FROM admissions a JOIN rollouts r ON a.intent=r.intent WHERE a.active AND a.intent=? AND r.verifier=?")
-            .bind(&id).bind(&self.verifier).fetch_optional(&mut *tx).await?.unwrap_or(0);
-        let live = b.revalidate(&mut tx, i.task()).await?;
-        if !matches!(
-            live,
-            Decision::Allow | Decision::Stopped | Decision::Expired
-        ) {
+        let Operation::Deploy(plan) = i.operation() else {
+            tx.rollback().await?;
+            return b.veto(i, Veto::State).await;
+        };
+        let entry: Option<(i64, String, String)> = sqlx::query_as(
+            "SELECT a.fence, r.commit_id, r.artifact FROM admissions a
+             JOIN rollouts r ON a.intent=r.intent WHERE a.active AND a.intent=? AND r.verifier=?",
+        )
+        .bind(&id)
+        .bind(&self.verifier)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let mut live = b.revalidate(&mut tx, i.task()).await?;
+        if live == Decision::Allow {
+            live = Broker::scope_status(&mut tx, i).await?;
+        }
+        // A missing active entry yields fence zero, which the executor rejects.
+        let mut fence = 0;
+        if let Some((current, commit, artifact)) = entry {
+            if live == Decision::Allow
+                && (commit != plan.source.commit || artifact != plan.desired.artifact.hex())
+            {
+                live = Decision::Stale;
+            }
+            fence = current;
+        }
+        // STOP is enforced independently against the locked control view.
+        if !matches!(live, Decision::Allow | Decision::Stopped) {
             b.event(&mut tx, Some(i), "aborted", live).await?;
             tx.commit().await?;
             return Err(Error::Refused(live));
