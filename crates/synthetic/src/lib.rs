@@ -253,6 +253,15 @@ impl Controller {
         {
             return Err(Veto::Stopped);
         }
+        // A restore may jump forward to a more restrictive epoch. Reopening
+        // requires the immediate successor of a durable pause. Exact retries
+        // above the same signed head can still recover a lost response.
+        if body != prior
+            && !body.paused
+            && (!prior.paused || prior.epoch.checked_add(1) != Some(body.epoch))
+        {
+            return Err(Veto::Stopped);
+        }
         if body != prior {
             let mut next = self.state.clone();
             next.control = body;

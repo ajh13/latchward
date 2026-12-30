@@ -4,6 +4,7 @@ mod audit;
 pub use audit::inspect;
 pub mod deployment;
 mod deployment_control;
+use deployment_control::ControlRequest;
 pub mod github;
 mod identity;
 pub use identity::{Handle, Peer, Scope, Session};
@@ -182,7 +183,12 @@ impl Broker {
     }
     async fn pause(&self, paused: bool) -> Result<()> {
         let mut tx = self.begin().await?;
-        let d = Self::request_control(&mut tx, paused).await?;
+        let request = if paused {
+            ControlRequest::Stop
+        } else {
+            ControlRequest::Resume
+        };
+        let d = Self::request_control(&mut tx, request).await?;
         self.event(&mut tx, None, if paused { "stop" } else { "resume" }, d)
             .await?;
         tx.commit().await?;

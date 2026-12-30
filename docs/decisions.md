@@ -57,3 +57,9 @@ These are open decisions. D13 still governs the fixture-only implementation.
 - [D14 · Which revision may run?](decisions/0014-revision-authority.md)
 - [D15 · When may staging update without a prompt?](decisions/0015-staging-grant.md)
 - [D16 · What happens to the incumbent broker?](decisions/0016-broker-transition.md)
+
+## Approved v0.2 designs
+
+- [D17 · Reclaiming a reservation after STOP](decisions/0017-stop-reconciliation.md)
+- [D18 · Authorize downstream effects and sensitive resources](decisions/0018-effect-closure.md)
+- [D19 · Independent custody of audit evidence](decisions/0019-audit-custody.md)

@@ -772,5 +772,6 @@ async fn frame_limit_and_forgery() {
 
 mod boundary;
 mod incident;
+mod quarantine;
 mod rollout;
 mod rollout_authority;

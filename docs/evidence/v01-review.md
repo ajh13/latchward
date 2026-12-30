@@ -44,10 +44,10 @@ No direct infrastructure, phone, credential, or live provider tests formed part 
 
 ## D17 implementation evidence · executor journal
 
-The original crash exercise retains the in-memory controller. The new
-`executor_restart_retains_fence_and_receipts` must discard controller
-state before health and again after the terminal commit. Reopen only an
-existing authenticated journal. Reject replay with an audited denial.
+The original crash exercise retains the controller. In the same process,
+`executor_restart_retains_fence_and_receipts` reloads authenticated journal
+state before health and again after the terminal commit. It checks an
+audited replay denial. No cold-start loader exists.
 `failed_executor_commit_has_no_effect` must preserve the prior revision
 when persistence fails. This exercise retains the synthetic signer and
 expected head outside the database. It cannot establish recovery after
@@ -62,6 +62,20 @@ after reopening the journal. The broker must display requested until the
 exact signed acknowledgement is durably recorded. In this fixture a pinned
 issuer/verifier pair identifies one generation. Changing generation is
 disabled. No provider handoff guarantee follows from this test.
+
+### Restore quarantine and epoch ordering
+
+A restore must advance beyond both the local epoch and retained evidence
+even when STOP was already effective. Request the pause and invalidate the
+old acknowledgement in that same transaction. Only a fresh signed response
+may change the display from STOP requested to STOP effective. A repeated
+operator STOP may reuse an already verified effective fence.
+
+A signed pause may skip epochs. Restore can discover newer evidence and
+STOP can overtake an undelivered transition. Advancing directly to a paused
+epoch invalidates all older admissions. Resume may advance only one epoch
+from a durable pause. A duplicate acknowledgement for the current state
+remains safe. No jump can move the executor into Running.
 
 ## D17 implementation evidence · explicit sealing
 
