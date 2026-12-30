@@ -40,3 +40,7 @@ A short-lived provider token can still outlive a task or bypass STOP. Do not ven
 | Proton Mail | Isolate [Bridge IMAP and SMTP](https://proton.me/support/imap-smtp-and-pop3-setup) on a dedicated host. Keep Bridge credentials local. Start with classified folder search. | Test subscription, unlock and restart behavior. Sending requires separate rights and approval over frozen recipients including Bcc, subject, body and attachment digests. Draft changes void approval. SMTP timeout can mean unknown delivery. Never auto-resend. |
 
 Assume mail, documents, filenames and tool output may contain hostile instructions. Restrict who can read sensitive material and independently restrict outbound destinations. A permitted read can disclose data to the model provider even if no send tool exists.
+
+### D13-R2 · Synthetic dispatch
+
+Between admission and dispatch, a fixture enrollment may expire or an inventory dependency may change. Under the admission lock, recheck live authority, the service, environment and source repository, and the stored revision pair against the signed intent. A mismatch must leave an audit decision and zero controller effects. Preserve the independent STOP and fence checks at the controller.

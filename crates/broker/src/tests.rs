@@ -752,3 +752,4 @@ async fn frame_limit_and_forgery() {
 
 mod incident;
 mod rollout;
+mod rollout_authority;

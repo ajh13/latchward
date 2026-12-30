@@ -230,7 +230,7 @@ impl Broker {
     }
     // A dispatch already consumed one budget unit. Revocations still apply to its release.
     pub(super) async fn revalidate(&self, db: &mut Db, t: &Task) -> Result<Decision> {
-        let row=sqlx::query("SELECT t.*,a.expires AS until,a.active AS enrolled,g.active AS granted,g.rev AS current_rev,c.paused,c.epoch AS current_epoch
+        let row=sqlx::query("SELECT t.*,a.expires AS until,a.active AS enrolled,g.active AS granted,g.expires AS grant_expires,g.rev AS current_rev,c.paused,c.epoch AS current_epoch
         FROM tasks t JOIN agents a ON a.sender=t.sender JOIN grants g ON g.id=t.grant_id CROSS JOIN control c WHERE t.id=? AND t.sender=? AND t.grant_id=?")
         .bind(&t.principal.task).bind(t.principal.sender.hex()).bind(&t.grant).fetch_optional(db).await?;
         let Some(r) = row else {
@@ -246,7 +246,11 @@ impl Broker {
         {
             return Ok(Decision::Revoked);
         }
-        if self.now() >= r.try_get::<u32, _>("expires")?.min(r.try_get("until")?) {
+        if self.now()
+            >= r.try_get::<u32, _>("expires")?
+                .min(r.try_get("until")?)
+                .min(r.try_get("grant_expires")?)
+        {
             return Ok(Decision::Expired);
         }
         Ok(Decision::Allow)
