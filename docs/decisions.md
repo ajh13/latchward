@@ -62,3 +62,4 @@ These are open decisions. D13 still governs the fixture-only implementation.
 
 - [D17 · Reclaiming a reservation after STOP](decisions/0017-stop-reconciliation.md)
 - [D18 · Authorize downstream effects and sensitive resources](decisions/0018-effect-closure.md)
+- [D19 · Independent custody of audit evidence](decisions/0019-audit-custody.md)
