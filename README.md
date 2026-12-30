@@ -28,6 +28,23 @@ cargo test --locked --workspace
 git diff --check
 ```
 
+## Try a synthetic rollout
+
+After the build above, run one test from the repository root. It uses temporary databases, a software passkey and a simulated clock. It opens no listener and needs no device, provider account or infrastructure.
+
+```sh
+cargo test --locked --offline -p latchward-broker synthetic_release_walkthrough -- --nocapture
+```
+
+Read the three columns as the scope or intent, event and decision. Look for these checkpoints in order.
+
+1. **Grant and task.** The operator allows `worker` to change only the image of `worker-service` in `test` automatically. The grant expires at fixture time 100. The task expires at 90. `scope issue Allow` and `scope authenticate Allow` show the sender obtained and used that task.
+2. **Review.** A changes both image and configuration. At `A admission Pending`, the controller has executed zero times. The software authenticator approves that exact plan. The broker checks it again, so the second planning pass is expected.
+3. **Dispatch.** After `A admission Allow`, the controller checks the signed admission. `A verifying Allow` starts the health phase. The simulated clock advances and `A committed Allow` records success.
+4. **Audit and revoke.** The test exports the chain, revokes the grant and tries a different image with the same task. Expect `scope revoke -` then `B admission Revoked`. A dash marks a lifecycle event with no decision field. The execution count stays at one.
+
+The [incident exercise](docs/evidence/synthetic-rollout.md) explains how the [test](crates/broker/src/tests/walkthrough.rs) checks the exported record against a signed receipt. This demo cannot deploy or measure phone review time.
+
 Run `cargo test --locked -p latchward-broker compromised_agent` to reproduce the [incident exercise](docs/evidence/incident.md). For the final operator check, use the [loopback review exercise](docs/v0.1-gates.md#phone-exercise). The Rust example binary embeds the assets and requires no Node process at runtime.
 
 ## Project guide
