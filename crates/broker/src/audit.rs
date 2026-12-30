@@ -42,8 +42,21 @@ impl Broker {
         kind: &'static str,
         decision: Decision,
     ) -> Result<()> {
+        self.project(db, i, kind, decision, None).await
+    }
+    pub(super) async fn project(
+        &self,
+        db: &mut Db,
+        i: Option<&Intent>,
+        kind: &'static str,
+        decision: Decision,
+        records: Option<usize>,
+    ) -> Result<()> {
         let mut data = json!({"kind":kind,"result":format!("{decision:?}"),"at":self.now(),"policy":self.policy.revision,
         "epoch":sqlx::query_scalar::<_,u32>("SELECT epoch FROM control").fetch_one(&mut *db).await?});
+        if let Some(n) = records {
+            data["records"] = json!(n);
+        }
         if let Some(i) = i {
             let t = i.task();
             data["intent"] = json!(i.digest()?);
@@ -100,8 +113,16 @@ impl Broker {
     pub async fn export(&self, path: &Path) -> Result<()> {
         let witness = open(path).await?;
         let mut tx = witness.begin_with("BEGIN IMMEDIATE").await?;
-        let mut src = self.pool.acquire().await?;
-        extend(&mut tx, &verified(&mut src).await?).await?;
+        let mut src = self.begin().await?;
+        let baseline = verified(&mut src).await?;
+        if !baseline.starts_with(&verified(&mut tx).await?) {
+            return Err(Error::Audit);
+        }
+        self.event(&mut src, None, "export", Decision::Allow)
+            .await?;
+        let rows = verified(&mut src).await?;
+        src.commit().await?;
+        extend(&mut tx, &rows).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -136,4 +157,16 @@ impl Broker {
         tx.commit().await?;
         Ok(())
     }
+}
+
+/// Read and verify an existing evidence copy without initializing or modifying it.
+pub async fn inspect(path: &Path) -> Result<Vec<Value>> {
+    let pool = SqlitePool::connect_with(SqliteConnectOptions::new().read_only(true).filename(path))
+        .await?;
+    let mut db = pool.acquire().await?;
+    verified(&mut db)
+        .await?
+        .iter()
+        .map(|(_, s, _, _)| serde_json::from_str(s).map_err(|_| Error::Audit))
+        .collect()
 }

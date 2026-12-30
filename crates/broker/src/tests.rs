@@ -254,7 +254,7 @@ async fn enrolled() -> (Fixture, Peer, Handle) {
     let mut f = setup(PERMIT, true).await;
     let n = AtomicU32::new(1);
     f.b.ids = Arc::new(move || Ok(*Digest::of(&n.fetch_add(1, SeqCst).to_be_bytes()).bytes()));
-    let p = tls_fixture::peer();
+    let p = tls_fixture::handshake().unwrap();
     f.b.enroll(&p, "worker", Tier::Enrolled, 200).await.unwrap();
     f.b.grant(&Grant {
         id: "worker-g".into(),
@@ -286,7 +286,7 @@ async fn refused<T>(b: &Broker, r: Result<T>, expected: Decision) {
 #[tokio::test]
 async fn wrong_cert() {
     let (f, p, h) = enrolled().await;
-    let other = tls_fixture::peer();
+    let other = tls_fixture::handshake().unwrap();
     f.b.enroll(&other, "another", Tier::Enrolled, 200)
         .await
         .unwrap();
@@ -750,4 +750,5 @@ async fn frame_limit_and_forgery() {
     assert_eq!(git.calls(), Some(0));
 }
 
+mod incident;
 mod rollout;

@@ -147,13 +147,24 @@ impl Broker {
         target: &Inventory,
     ) -> Result<Session> {
         let mut tx = self.begin().await?;
-        let id: Option<String> = sqlx::query_scalar("SELECT grant_id FROM tasks WHERE handle=?")
-            .bind(h.key())
-            .fetch_optional(&mut *tx)
-            .await?;
+        let row: Option<(String, u32, String, u32)> =
+            sqlx::query_as("SELECT grant_id,rev,id,epoch FROM tasks WHERE handle=?")
+                .bind(h.key())
+                .fetch_optional(&mut *tx)
+                .await?;
         let result = self.lookup(&mut tx, p, h, verb, target).await;
-        self.identity_event(&mut tx, "authenticate", p, id.as_deref(), outcome(&result)?)
-            .await?;
+        let decision = outcome(&result)?;
+        if let Some((id, version, task, issued_epoch)) = row {
+            let epoch: u32 = sqlx::query_scalar("SELECT epoch FROM control")
+                .fetch_one(&mut *tx)
+                .await?;
+            self.append(&mut tx,serde_json::json!({"kind":"authenticate","at":self.now(),"sender":p.0,
+                "grant":hash(&id)?,"version":version,"task":hash(&task)?,"verb":verb,"target":hash(target)?,
+                "epoch":epoch,"issuedEpoch":issued_epoch,"policy":self.policy.revision,"result":format!("{decision:?}")})).await?;
+        } else {
+            self.identity_event(&mut tx, "authenticate", p, None, decision)
+                .await?
+        }
         tx.commit().await?;
         result
     }

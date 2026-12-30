@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Latchward review exercise</title>
+<style>body{max-width:30rem;padding:2rem;margin:auto;font:1rem/1.5 system-ui;color:#172f30}button{font:inherit;border:0;border-radius:10px;background:#115c50;color:white;padding:1rem}</style>
+<h1>Review exercise</h1>
+<p>This fixture runs on localhost. Use a disposable test passkey. Your device may save it. No real deployment can occur.</p>
+<button>Set up test passkey</button>
+<p role="status"></p>
+<script>
+document.querySelector('button').onclick=async()=>{
+  try{
+    const res=await fetch('/setup',{method:'POST'})
+    const options=await res.json()
+    const publicKey=PublicKeyCredential.parseCreationOptionsFromJSON(options.publicKey)
+    const reg=await navigator.credentials.create({publicKey})
+    const done=await fetch('/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(reg.toJSON())})
+    if(!done.ok)throw Error()
+    location.reload()
+  }catch{document.querySelector('[role=status]').textContent='Setup failed. Check browser passkey support and the localhost origin.'}
+}
+</script></html>
