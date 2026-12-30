@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+// Test fixtures fail immediately on setup errors. Production paths must return typed errors.
 #![allow(clippy::unwrap_used)]
 use latchward_core::*;
 #[test]

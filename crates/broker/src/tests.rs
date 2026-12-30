@@ -1,3 +1,4 @@
+// Fixtures fail on setup errors and missing evidence. Production must return typed errors.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 mod walkthrough;
 
@@ -98,7 +99,7 @@ async fn decision(b: &Broker, i: Intent, expected: Decision) {
     assert_eq!(d, expected);
     assert_eq!(f.is_some(), d == Decision::Allow);
     let rows = b.timeline().await.unwrap();
-    let last = rows.last().unwrap();
+    let last = rows.last().expect("a decision must leave an audit event");
     assert_eq!(last["result"], format!("{expected:?}"));
     assert_eq!(last["intent"], i.digest().unwrap().hex());
     assert_eq!(last["policy"], 2);
@@ -297,7 +298,7 @@ fn scope(target: &Inventory) -> Scope<'_> {
 async fn refused<T>(b: &Broker, r: Result<T>, expected: Decision) {
     assert!(matches!(r,Err(Error::Refused(d)) if d==expected));
     let rows = b.timeline().await.unwrap();
-    let last = rows.last().unwrap();
+    let last = rows.last().expect("a decision must leave an audit event");
     assert_eq!(last["result"], format!("{expected:?}"));
     assert_eq!(last["policy"], 2);
     assert_eq!(last["version"], 1);

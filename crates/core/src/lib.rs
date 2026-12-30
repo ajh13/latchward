@@ -20,6 +20,16 @@ impl Digest {
     pub fn of(bytes: &[u8]) -> Self {
         Self(Sha256::digest(bytes).into())
     }
+    /// Accept only a canonical digest at the artifact boundary.
+    ///
+    /// ```
+    /// use latchward_core::Digest;
+    /// let digest = Digest::of(b"fixture");
+    /// assert_eq!(Digest::parse(&digest.hex())?, digest);
+    /// assert!(Digest::parse("latest").is_err());
+    /// assert!(Digest::parse(&"AB".repeat(32)).is_err());
+    /// # Ok::<(), latchward_core::Error>(())
+    /// ```
     pub fn parse(hex: &str) -> Result<Self, Error> {
         if hex.len() != 64
             || !hex
