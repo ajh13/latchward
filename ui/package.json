@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "type":"module",
+  "scripts":{"build":"node build.mjs"},
+  "devDependencies":{"svelte":"5.63.1","esbuild":"0.28.2"}
+}
