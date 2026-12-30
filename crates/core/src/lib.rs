@@ -345,3 +345,15 @@ impl Serialize for Digest {
         serializer.serialize_str(&self.hex())
     }
 }
+
+/// Opaque inbound connection already bound to the authenticated TLS peer.
+pub trait Endpoint: Send + Sync + 'static {
+    fn admit_frame(&self, valid: bool) -> impl Future<Output = bool> + Send;
+    fn call(&self, request: Request, key: String) -> impl Future<Output = Reply> + Send;
+}
+#[derive(Serialize)]
+pub struct Reply {
+    pub status: String,
+    pub intent: Option<Digest>,
+    pub numbers: Vec<u32>,
+}

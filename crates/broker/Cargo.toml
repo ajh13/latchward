@@ -23,8 +23,12 @@ webauthn-rs = {version="0.6.3", default-features=false}
 axum = {version="0.8", default-features=false, features=["json","tokio","http1"]}
 serde = {version="1",features=["derive"]}
 
+latchward-github = {path="../github"}
+
 [dev-dependencies]
 tokio = {version = "1",features = ["rt","macros"]}
 tempfile = "3"
 rcgen = {version="0.14",default-features=false,features=["aws_lc_rs"]}
 webauthn-authenticator-rs = {version="0.6.3",features=["softpasskey"]}
+latchward-mcp = {path="../mcp"}
+tower = {version="0.5",features=["util"]}
