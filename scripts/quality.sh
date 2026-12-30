@@ -4,8 +4,9 @@ set -eu
 cd "$(dirname "$0")/.."
 cargo metadata --locked --format-version 1 --no-deps | python3 -c '
 import json, subprocess, sys
+packages = json.load(sys.stdin)["packages"]
 compiler = subprocess.check_output(["rustc", "--version"], text=True).split()[1]
-for package in json.load(sys.stdin)["packages"]:
+for package in packages:
     if package["rust_version"] != compiler:
         sys.exit(package["name"] + f" must declare the tested MSRV {compiler}")
 '
