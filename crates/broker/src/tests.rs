@@ -145,6 +145,23 @@ async fn expired_grant() {
     }
 }
 #[tokio::test]
+async fn predicate_edges_are_independent() {
+    // Isolate the exclusive end time from rate and remaining budget.
+    let f = setup(PERMIT, true).await;
+    f.clock.store(80, SeqCst);
+    decision(&f.b, read(task(), 1), Decision::Pending).await;
+    // The last automatic unit was spent in a different minute.
+    let f = setup(PERMIT, true).await;
+    sqlx::query("UPDATE grants SET remaining=1")
+        .execute(&f.b.pool)
+        .await
+        .unwrap();
+    decision(&f.b, read(task(), 1), Decision::Allow).await;
+    f.clock.store(60, SeqCst);
+    decision(&f.b, read(task(), 2), Decision::Pending).await;
+}
+
+#[tokio::test]
 async fn revoked_grant() {
     let f = setup(PERMIT, true).await;
     let i = read(task(), 0);

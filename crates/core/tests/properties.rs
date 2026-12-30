@@ -177,3 +177,50 @@ fn digest_only() {
         i.digest().unwrap()
     );
 }
+
+// Mutate typed inputs before serialization. Checking only serialized leaves
+// cannot detect a field that silently disappears from the canonical form.
+#[test]
+fn typed_approval_bindings() {
+    let initial = example(13);
+    let Operation::Deploy(original) = initial.operation() else {
+        unreachable!()
+    };
+    let change = |edit: fn(&mut Task, &mut Plan, &mut Binding)| {
+        let mut task = initial.task().clone();
+        let mut plan = original.clone();
+        let mut binding = initial.binding().clone();
+        edit(&mut task, &mut plan, &mut binding);
+        let changed = Intent::new(task, Operation::Deploy(plan), binding).unwrap();
+        assert_ne!(changed.digest().unwrap(), initial.digest().unwrap());
+    };
+    change(|_, p, _| p.source.commit = "c".repeat(40));
+    change(|_, p, _| p.source.pr_head = "d".repeat(40));
+    change(|_, p, _| p.desired.artifact = Digest::of(b"next"));
+    change(|_, p, _| p.previous.artifact = Digest::of(b"other"));
+    change(|_, p, _| p.desired.config.hash = Digest::of(b"new"));
+    change(|_, p, _| {
+        let mut reference = p.desired.config.secrets.pop_first().unwrap();
+        reference.version = "v2".into();
+        p.desired.config.secrets.insert(reference);
+    });
+    change(|t, p, _| {
+        t.target.generation += 1;
+        p.service.generation += 1;
+    });
+    change(|_, p, _| p.environment.generation += 1);
+    change(|_, p, _| p.source.repository.generation += 1);
+    change(|_, p, _| p.evidence = Digest::of(b"other-evidence"));
+    change(|_, _, b| b.executor_version = "v2".into());
+    change(|_, _, b| b.obligations.health_checks += 1);
+    change(|_, _, b| b.obligations.soak_seconds += 1);
+    change(|_, _, b| b.obligations.backup = false);
+    change(|_, _, b| b.obligations.rehearsal = false);
+    change(|t, _, _| t.policy_version += 1);
+    change(|t, _, _| t.grant_version += 1);
+    change(|t, _, _| t.epoch += 1);
+    change(|_, _, b| b.expires -= 1);
+    change(|_, _, b| b.nonce = Digest::of(b"another"));
+    let value = serde_json::to_value(&initial).unwrap();
+    assert_eq!(value["plan_hash"], hash(initial.operation()).unwrap().hex());
+}
