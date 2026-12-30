@@ -85,7 +85,45 @@ impl Journal {
     pub async fn reload(&mut self, verifier: &[u8]) -> Result<State, Veto> {
         self.available = false;
         self.pool.close().await;
-        let pool = connect(&self.path, false).await?;
+        let (loaded, state) = Self::open(&self.path, verifier).await?;
+        if loaded.sequence != self.sequence || loaded.head != self.head {
+            return Err(Veto::Evidence);
+        }
+        *self = loaded;
+        Ok(state)
+    }
+
+    // The final signature commits to every previous signature and body.
+    pub fn checkpoint(&self, slot: &Snapshot) -> Result<Digest, Veto> {
+        if !self.available || self.sequence == 0 {
+            return Err(Veto::Evidence);
+        }
+        hash(&(
+            "executor-head-v1",
+            &slot.service,
+            &slot.environment,
+            &slot.source.repository,
+            self.sequence,
+            &self.head,
+        ))
+        .map_err(|_| Veto::Evidence)
+    }
+
+    pub async fn load(
+        path: &Path,
+        verifier: &[u8],
+        slot: &Snapshot,
+        expected: Digest,
+    ) -> Result<(Self, State), Veto> {
+        let (journal, state) = Self::open(path, verifier).await?;
+        if journal.checkpoint(slot)? != expected {
+            return Err(Veto::Evidence);
+        }
+        Ok((journal, state))
+    }
+
+    async fn open(path: &Path, verifier: &[u8]) -> Result<(Self, State), Veto> {
+        let pool = connect(path, false).await?;
         let rows: Vec<(i64, Vec<u8>, Vec<u8>)> =
             sqlx::query_as("SELECT seq,body,signature FROM journal ORDER BY seq")
                 .fetch_all(&pool)
@@ -105,14 +143,18 @@ impl Journal {
             sequence = seq;
             last = Some(bytes);
         }
-        if sequence != self.sequence || head != self.head {
-            return Err(Veto::Evidence);
-        }
         let state =
             serde_json::from_slice(&last.ok_or(Veto::Evidence)?).map_err(|_| Veto::Evidence)?;
-        self.pool = pool;
-        self.available = true;
-        Ok(state)
+        Ok((
+            Self {
+                pool,
+                path: path.into(),
+                head,
+                sequence,
+                available: true,
+            },
+            state,
+        ))
     }
 }
 
