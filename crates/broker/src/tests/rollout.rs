@@ -150,6 +150,7 @@ async fn health_rollback() {
         Phase::RolledBack
     );
     assert_eq!(l.sim.controller.observed(), old());
+    assert!(l.sim.controller.authorized().is_none());
     assert!(
         !l.b.timeline()
             .await
@@ -478,4 +479,31 @@ async fn drift_after_admission() {
     let r = l.sim.execute(&l.b, &i, &a).await;
     l.denied(r, "drift").await;
     assert_eq!(l.sim.controller.executions(), 0);
+}
+
+#[tokio::test]
+async fn rollback_preserves_last_authorized_revision() {
+    let mut l = lab().await;
+    let (first, _) = l.start().await;
+    l.clock.store(15, SeqCst);
+    assert_eq!(
+        l.sim.health(&l.b, &first, true, old()).await.unwrap(),
+        Phase::Committed
+    );
+    let prior = l.sim.controller.authorized().cloned().unwrap();
+    let s = &mut l.sim.controller.snapshot;
+    s.source.commit = "c".repeat(40);
+    s.evidence.commit = s.source.commit.clone();
+    s.candidate.artifact = Digest::of(b"second");
+    s.evidence.artifact = s.candidate.artifact;
+    let next = l.plan(2);
+    let ticket = l.ticket(&next).await;
+    l.sim.execute(&l.b, &next, &ticket).await.unwrap();
+    assert_eq!(
+        l.sim.health(&l.b, &next, false, prior.1).await.unwrap(),
+        Phase::RolledBack
+    );
+    assert_eq!(l.sim.controller.observed(), prior.1);
+    assert_eq!(l.sim.controller.authorized(), Some(&prior));
+    assert_eq!(l.sim.controller.executions(), 2);
 }
