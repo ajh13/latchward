@@ -62,3 +62,17 @@ after reopening the journal. The broker must display requested until the
 exact signed acknowledgement is durably recorded. In this fixture a pinned
 issuer/verifier pair identifies one generation. Changing generation is
 disabled. No provider handoff guarantee follows from this test.
+
+### Restore quarantine and epoch ordering
+
+A restore must advance beyond both the local epoch and retained evidence
+even when STOP was already effective. Request the pause and invalidate the
+old acknowledgement in that same transaction. Only a fresh signed response
+may change the display from STOP requested to STOP effective. A repeated
+operator STOP may reuse an already verified effective fence.
+
+A signed pause may skip epochs. Restore can discover newer evidence and
+STOP can overtake an undelivered transition. Advancing directly to a paused
+epoch invalidates all older admissions. Resume may advance only one epoch
+from a durable pause. A duplicate acknowledgement for the current state
+remains safe. No jump can move the executor into Running.

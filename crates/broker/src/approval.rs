@@ -201,7 +201,12 @@ impl Review {
             Some(c) if c.epoch != epoch => Decision::Stopped,
             _ if !verified => Decision::Denied,
             _ if action != Action::Approve => {
-                Broker::request_control(&mut tx, action == Action::Stop).await?
+                let request = if action == Action::Stop {
+                    ControlRequest::Stop
+                } else {
+                    ControlRequest::Resume
+                };
+                Broker::request_control(&mut tx, request).await?
             }
             _ => {
                 let status = self.status(&mut tx).await?;

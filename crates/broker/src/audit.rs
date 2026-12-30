@@ -145,13 +145,13 @@ impl Broker {
         let high: u32 = sqlx::query_scalar("SELECT max(json_extract(event,'$.epoch')) FROM audit")
             .fetch_one(&mut *tx)
             .await?;
-        sqlx::query("UPDATE control SET paused=1, epoch=max(epoch,?)+1")
-            .bind(high)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("UPDATE executor_control SET target_paused=1, receipt=NULL")
-            .execute(&mut *tx)
-            .await?;
+        Self::request_control(
+            &mut tx,
+            ControlRequest::Restore {
+                retained_epoch: high,
+            },
+        )
+        .await?;
         sqlx::query("UPDATE grants SET active=0")
             .execute(&mut *tx)
             .await?;

@@ -3,6 +3,12 @@ use super::*;
 use crate::deployment::Simulation;
 use aws_lc_rs::signature::{ED25519, KeyPair, UnparsedPublicKey};
 
+pub(super) enum ControlRequest {
+    Stop,
+    Resume,
+    Restore { retained_epoch: u32 },
+}
+
 #[derive(serde::Serialize)]
 pub(crate) enum ControlStatus {
     Running,
@@ -31,10 +37,15 @@ impl Broker {
         )
         .fetch_one(db)
         .await?;
+        let target = row.try_get::<Option<bool>, _>("target_paused")?;
         if !row.try_get::<bool, _>("paused")? {
-            return Ok(ControlStatus::Running);
+            return Ok(if target == Some(true) {
+                ControlStatus::Requested
+            } else {
+                ControlStatus::Running
+            });
         }
-        match row.try_get::<Option<bool>, _>("target_paused")? {
+        match target {
             None if !row.try_get::<bool, _>("history")? => return Ok(ControlStatus::Local),
             None => return Ok(ControlStatus::Requested),
             Some(false) => return Ok(ControlStatus::Resuming),
@@ -57,23 +68,37 @@ impl Broker {
         Ok(ControlStatus::Requested)
     }
 
-    pub(crate) async fn request_control(db: &mut Db, pause: bool) -> Result<Decision> {
-        if !pause
-            && !matches!(
-                Self::control_status(db).await?,
-                ControlStatus::Effective | ControlStatus::Local
-            )
-        {
-            return Ok(Decision::Stopped);
-        }
+    pub(super) async fn request_control(db: &mut Db, request: ControlRequest) -> Result<Decision> {
+        let (pause, floor) = match request {
+            // Restore must advance even if the restored snapshot looked stopped.
+            ControlRequest::Restore { retained_epoch } => (true, retained_epoch),
+            ControlRequest::Stop => {
+                if matches!(Self::control_status(db).await?, ControlStatus::Effective) {
+                    return Ok(Decision::Allow);
+                }
+                (true, 0)
+            }
+            ControlRequest::Resume => {
+                if !matches!(
+                    Self::control_status(db).await?,
+                    ControlStatus::Effective | ControlStatus::Local
+                ) {
+                    return Ok(Decision::Stopped);
+                }
+                (false, 0)
+            }
+        };
         let bound = sqlx::query("UPDATE executor_control SET target_paused=?,receipt=NULL")
             .bind(pause)
             .execute(&mut *db)
             .await?
             .rows_affected()
             != 0;
-        sqlx::query("UPDATE control SET paused=?,epoch=epoch+1")
+        sqlx::query(
+            "UPDATE control SET paused=?,epoch=max(epoch,?,coalesce((SELECT acknowledged FROM executor_control),0))+1"
+        )
             .bind(pause || bound)
+            .bind(floor)
             .execute(db)
             .await?;
         Ok(if bound {
