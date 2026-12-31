@@ -39,6 +39,9 @@ pub struct Publisher {
     pending: Option<Digest>,
 }
 impl Publisher {
+    pub(super) fn identity(&self) -> Result<Digest, Fault> {
+        self.lag.pins().identity()
+    }
     /// Fresh fixtures only. The provisioned reader and writer share the
     /// strict v1 codec. Each independent monotonic clock run has a new ID.
     pub async fn create(db: &SqlitePool, pins: &Verifier, run: Digest) -> Result<Self, Fault> {

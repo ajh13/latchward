@@ -123,8 +123,11 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] [Source restart](evidence/witness.md#source-restart) · Replay a
   healthy file against independent owner evidence. Keep access blocked
   until verified catch-up in the timing model.
-- [ ] Integrate monitored delivery, autonomous scheduling, safe producers,
-  negotiation, lag and Red custody, then restore.
+- [x] [Monitored delivery attempt](evidence/witness.md#monitored-delivery-attempt)
+  compares the exact signed checkpoint and records transport failures.
+- [ ] Schedule boot, commit, polling and heartbeat delivery with bounded
+  retries. Integrate safe producers, negotiation, lag and Red custody,
+  then restore.
 
 ## Remaining v0.2 queue
 
