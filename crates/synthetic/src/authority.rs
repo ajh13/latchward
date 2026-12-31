@@ -20,7 +20,7 @@ impl Authority {
     fn path(&self, id: Digest) -> PathBuf {
         self.0.with_file_name(format!("fixture-{}.db", id.hex()))
     }
-    async fn connect(&self, id: Digest, create: bool) -> Result<SqliteConnection, Veto> {
+    pub(super) async fn connect(&self, id: Digest, create: bool) -> Result<SqliteConnection, Veto> {
         SqliteConnection::connect_with(
             &SqliteConnectOptions::new()
                 .filename(self.path(id))
@@ -37,6 +37,12 @@ impl Authority {
             .execute(&mut db)
             .await
             .map_err(|_| Veto::Evidence)?;
+        sqlx::raw_sql("CREATE TABLE observations(
+            intent TEXT NOT NULL, start INTEGER NOT NULL CHECK(start IN(0,1)),
+            body BLOB NOT NULL,signature BLOB NOT NULL, PRIMARY KEY(intent,start));
+            CREATE TRIGGER immutable BEFORE UPDATE ON observations BEGIN SELECT RAISE(ABORT,'immutable'); END;
+            CREATE TRIGGER permanent BEFORE DELETE ON observations BEGIN SELECT RAISE(ABORT,'permanent'); END;")
+            .execute(&mut db).await.map_err(|_|Veto::Evidence)?;
         sqlx::query("INSERT INTO binding VALUES(?,NULL)")
             .bind(id.hex())
             .execute(&mut db)

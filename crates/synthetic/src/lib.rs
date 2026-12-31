@@ -3,6 +3,8 @@
 mod authority;
 pub use authority::{Authority, generation};
 mod journal;
+mod observations;
+pub use observations::{Observation, Observations};
 mod planner;
 use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use latchward_core::*;
@@ -89,7 +91,7 @@ impl Controller {
             .map_err(|_| Veto::Evidence)?;
         let mut journal = journal::Journal::create(path, authority.clone()).await?;
         authority.provision(id).await?;
-        journal.append(&state, &signer).await?;
+        journal.append(&state, &signer, None).await?;
         Ok(Self {
             snapshot,
             issuer,
@@ -185,7 +187,9 @@ impl Controller {
         if phase != Phase::Verifying {
             next.active = None;
         }
-        self.journal.append(&next, &self.signer).await?;
+        self.journal
+            .append(&next, &self.signer, Some(&receipt.body))
+            .await?;
         self.snapshot.current = next.current.clone();
         self.state = next;
         Ok(receipt)
@@ -328,7 +332,7 @@ impl Controller {
         if body != prior {
             let mut next = self.state.clone();
             next.control = body;
-            self.journal.append(&next, &self.signer).await?;
+            self.journal.append(&next, &self.signer, None).await?;
             self.state = next;
         }
         let msg = canonical(&("epoch-receipt-v1", body)).map_err(|_| Veto::Signature)?;
@@ -410,7 +414,7 @@ impl Controller {
         let mut next = self.state.clone();
         next.last_fence = reservation.fence;
         next.seals.insert(reservation.intent, receipt.clone());
-        self.journal.append(&next, &self.signer).await?;
+        self.journal.append(&next, &self.signer, None).await?;
         self.state = next;
         Ok(receipt)
     }
