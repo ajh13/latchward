@@ -91,3 +91,30 @@ handle in process and retains the independent verifier in memory.
 It checks contiguous ingress positions and every accepted append.
 Failed and duplicate attempts have no signed commitment here. Their
 independent transport history still needs the monitor.
+
+## Independent checkpoint comparison
+
+Two signed heartbeats can have identical owner, stream, event head,
+challenge and checkpoint number yet disagree on witness time. Give
+the fixture monitor its own read-only feed from the original witness
+and its own cursor. Keep both outside the worker. Compare the exact
+receipt reported as relied on against the independent copy and verify
+the signature, request and succession. Pin the last matched checkpoint.
+
+Run this comparison on a **reported confirmation**. A lost reply
+before confirmation remains outstanding. Missing evidence for a claimed
+confirmation, conflicting bytes or invalid succession require an alert
+and sticky quarantine. An exact duplicate of the last confirmation
+must not refresh health. Preserve the last good head for investigation.
+
+[Monitor cases](../../crates/broker/src/tests/witness/monitor.rs) read
+the current and previously pinned receipt in one snapshot. Recheck the
+last match even when the broker is silent. This detects a missing or
+conflicting retained checkpoint. Older prefix damage still requires the
+full replay. The monitor retains the matched bytes, alert and conflict
+digests in memory for this fixture. It has no reset or release operation.
+
+The harness supplies the reported confirmation. Capturing the actual
+broker cursor commit, durable monitor history, independent notification,
+freshness and broker enforcement remain open. A matching pair alone
+cannot authorize dispatch.

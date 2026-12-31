@@ -1,6 +1,6 @@
 //! Single-writer synthetic witness. The only worker operation is submit.
 //! There is no redirect, readback or standalone signing interface.
-use super::{Fault, batch::*};
+use super::{Fault, batch::*, monitor::Monitor};
 use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use latchward_core::{Digest, canonical};
 use serde::{Deserialize, Serialize};
@@ -120,7 +120,7 @@ impl AppendOnly {
         witness: Digest,
         signer: Ed25519KeyPair,
         clock: impl Fn() -> u32 + Send + Sync + 'static,
-    ) -> Result<(Self, Verifier), Fault> {
+    ) -> Result<(Self, Monitor, Verifier), Fault> {
         let cursor = Cursor::genesis(stream)?;
         let pool = SqlitePool::connect_with(
             SqliteConnectOptions::new()
@@ -152,6 +152,7 @@ impl AppendOnly {
                 last: Verified { cursor, at: 0 },
                 clock: Box::new(clock),
             },
+            Monitor::new(path, pins.clone(), cursor),
             pins,
         ))
     }
