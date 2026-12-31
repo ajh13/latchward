@@ -253,3 +253,15 @@ match its cancellation to a spent admission for this exact reservation and
 verify the original epoch and verifier. Do not sign a different request,
 require a later STOP or spend the approval twice. Missing admission evidence
 leaves the slot held, even after expiry.
+
+### Synthetic recovery worker
+
+The fixture owner runs one worker with the same exclusive simulation handle
+as dispatch. A scan on startup and each five-second tick covers held slots.
+Measure two seconds from the scheduled tick including queue delay. Never
+extend an execution window, retry a start or release on timeout. A cancelled
+journal write requires verified reload. Preserve the last verified phase
+and record uncertainty separately. At 30 seconds from reservation, surface
+the unresolved slot and evidence IDs to the operator. Continue once per
+minute with the cadence recorded in durable audit across worker restarts.
+An incident is evidence for investigation. It grants no authority.

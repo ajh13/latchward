@@ -10,6 +10,7 @@ publish = false
 workspace = true
 
 [dependencies]
+tokio = {version = "1",features = ["macros","sync","time"]}
 latchward-core = { path = "../core" }
 cedar-policy = { version = "4.16", default-features = false }
 serde_json = "1"
@@ -29,7 +30,7 @@ latchward-synthetic = {path="../synthetic"}
 
 [dev-dependencies]
 proptest = { version = "1.12", default-features = false, features = ["std"] }
-tokio = {version = "1",features = ["rt","macros","net"]}
+tokio = {version = "1",features = ["rt","macros","net","test-util"]}
 tempfile = "3"
 rcgen = {version="0.14",default-features=false,features=["aws_lc_rs"]}
 webauthn-authenticator-rs = {version="0.6.3",features=["softpasskey"]}
