@@ -1,6 +1,6 @@
 <script lang="ts">
   import {onMount} from 'svelte'
-  type Summary = {control:string, hash:string, status:string, lane:string, target:string, action:string,
+  type Summary = {attestation?:boolean, control:string, hash:string, status:string, lane:string, target:string, action:string,
     fields:[string,string][], expires:number, details:unknown}
   let item = $state<Summary>()
   let busy = $state(false)
@@ -48,7 +48,7 @@
     {#if item.lane==='Red'}
       <label>Type the target to confirm<input bind:value={confirm} autocomplete="off"/></label>
     {/if}
-    <button disabled={busy||item.status!=='Pending'||(item.lane==='Red'&&confirm!==item.target)} onclick={()=>decide('approve')}>Approve with passkey</button>
+    <button disabled={busy||item.status!=='Pending'||(item.lane==='Red'&&confirm!==item.target)} onclick={()=>decide('approve')}>{item.attestation ? 'Attest revocation with passkey' : 'Approve with passkey'}</button>
     <footer>
       <button disabled={busy} onclick={()=>decide('stop')}>STOP</button>
       <button disabled={busy || !['Broker paused','STOP effective'].includes(item.control)} onclick={()=>decide('resume')}>Resume</button>

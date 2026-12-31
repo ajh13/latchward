@@ -27,9 +27,14 @@ struct Challenge {
     until: u32,
     epoch: u32,
 }
+use crate::replacement::ReplacementRequest;
+enum Subject {
+    Intent(Box<Intent>),
+    Attestation(Box<ReplacementRequest>),
+}
 pub struct Review {
     broker: Arc<Broker>,
-    intent: Intent,
+    subject: Subject,
     auth: Webauthn,
     passkey: Passkey,
     challenge: Mutex<Option<Challenge>>,
@@ -44,10 +49,40 @@ impl Review {
         passkey: Passkey,
         origin: String,
     ) -> Self {
+        Self::session(
+            broker,
+            Subject::Intent(Box::new(intent)),
+            auth,
+            passkey,
+            origin,
+        )
+    }
+    pub fn replacement(
+        broker: Arc<Broker>,
+        request: ReplacementRequest,
+        auth: Webauthn,
+        passkey: Passkey,
+        origin: String,
+    ) -> Self {
+        Self::session(
+            broker,
+            Subject::Attestation(Box::new(request)),
+            auth,
+            passkey,
+            origin,
+        )
+    }
+    fn session(
+        broker: Arc<Broker>,
+        subject: Subject,
+        auth: Webauthn,
+        passkey: Passkey,
+        origin: String,
+    ) -> Self {
         let until = broker.now().saturating_add(600);
         Self {
             broker,
-            intent,
+            subject,
             auth,
             passkey,
             origin,
@@ -55,8 +90,23 @@ impl Review {
             challenge: Mutex::new(None),
         }
     }
+    fn digest(&self) -> Result<Digest> {
+        match &self.subject {
+            Subject::Intent(i) => Ok(i.digest()?),
+            Subject::Attestation(a) => a.digest(),
+        }
+    }
+    async fn event(&self, db: &mut Db, kind: &'static str, d: Decision) -> Result<()> {
+        match &self.subject {
+            Subject::Intent(i) => self.broker.event(db, Some(i), kind, d).await,
+            Subject::Attestation(a) => a.event(&self.broker, db, kind, d).await,
+        }
+    }
     async fn prior(&self, db: &mut Db) -> Result<Option<(String, String, bool)>> {
-        let Operation::Deploy(p) = self.intent.operation() else {
+        let Subject::Intent(i) = &self.subject else {
+            return Ok(None);
+        };
+        let Operation::Deploy(p) = i.operation() else {
             return Ok(None);
         };
         let slot = hash(&(&p.service.provider_id, &p.environment.provider_id))?.hex();
@@ -66,7 +116,10 @@ impl Review {
         ).bind(slot).fetch_optional(db).await?)
     }
     async fn status(&self, db: &mut Db) -> Result<Decision> {
-        let i = &self.intent;
+        let i = match &self.subject {
+            Subject::Intent(i) => i,
+            Subject::Attestation(a) => return a.status(&self.broker, db).await,
+        };
         let b = &self.broker;
         let mut d = b.check(db, i).await?;
         if matches!(d, Decision::Pending | Decision::Allow) {
@@ -96,13 +149,25 @@ impl Review {
         Ok(d)
     }
     pub(crate) fn target(&self) -> String {
-        let t = &self.intent.task().target;
+        let t = match &self.subject {
+            Subject::Intent(i) => &i.task().target,
+            Subject::Attestation(a) => return a.target(),
+        };
         format!("{} · {} #{}", t.name, t.provider_id, t.generation)
     }
     pub async fn summary(&self) -> Result<Value> {
         let mut db = self.broker.pool.acquire().await?;
-        let i = &self.intent;
         let d = self.status(&mut db).await?;
+        let i = match &self.subject {
+            Subject::Intent(i) => i,
+            Subject::Attestation(a) => {
+                return Ok(json!({
+                    "control":Broker::control_status(&mut db).await?, "hash":a.digest()?, "attestation":true,
+                    "action":"Attest synthetic executor revocation","target":a.target(),"fields":a.fields(),
+                    "status":format!("{d:?}"),"lane":"Red","expires":a.expires,"details":a
+                }));
+            }
+        };
         let mut fields = vec![("Workload", i.task().principal.workload.clone())];
         let action = match i.operation() {
             Operation::Deploy(p) => {
@@ -162,10 +227,12 @@ impl Review {
         let b = &self.broker;
         let mut tx = b.begin().await?;
         let status = self.status(&mut tx).await?;
-        let reason = if digest != self.intent.digest()?.hex()
-            || (action == Action::Approve
-                && self.intent.lane() == Lane::Red
-                && confirm != self.target())
+        let red = match &self.subject {
+            Subject::Attestation(_) => true,
+            Subject::Intent(i) => i.lane() == Lane::Red,
+        };
+        let reason = if digest != self.digest()?.hex()
+            || (action == Action::Approve && red && confirm != self.target())
         {
             Decision::Mismatch
         } else if self.until <= b.now() {
@@ -175,8 +242,7 @@ impl Review {
         } else {
             Decision::Pending
         };
-        b.event(&mut tx, Some(&self.intent), "challenge", reason)
-            .await?;
+        self.event(&mut tx, "challenge", reason).await?;
         let epoch = sqlx::query_scalar("SELECT epoch FROM control")
             .fetch_one(&mut *tx)
             .await?;
@@ -205,7 +271,6 @@ impl Review {
     ) -> Result<Decision> {
         let c = self.challenge.lock().map_err(|_| Error::Storage)?.take();
         let b = &self.broker;
-        let i = &self.intent;
         let verified = c.as_ref().is_some_and(|c| {
             self.auth
                 .finish_passkey_authentication(credential, &c.state)
@@ -217,7 +282,7 @@ impl Review {
             .await?;
         let d = match c {
             None => Decision::Replay,
-            Some(c) if c.action != action || digest != i.digest()?.hex() => Decision::Mismatch,
+            Some(c) if c.action != action || digest != self.digest()?.hex() => Decision::Mismatch,
             Some(c) if c.until <= b.now() => Decision::Expired,
             Some(c) if c.epoch != epoch => Decision::Stopped,
             _ if !verified => Decision::Denied,
@@ -229,7 +294,17 @@ impl Review {
                 };
                 Broker::request_control(&mut tx, request).await?
             }
+            _ if matches!(self.subject, Subject::Attestation(_)) => {
+                match self.status(&mut tx).await? {
+                    Decision::Pending => Decision::Approved,
+                    Decision::Approved => Decision::Replay,
+                    other => other,
+                }
+            }
             _ => {
+                let Subject::Intent(i) = &self.subject else {
+                    return Err(Error::Input);
+                };
                 let status = self.status(&mut tx).await?;
                 if status == Decision::Pending {
                     let ttl = if i.lane() == Lane::Red { 300 } else { 600 };
@@ -246,11 +321,18 @@ impl Review {
             }
         };
         let kind = match action {
+            Action::Approve if matches!(self.subject, Subject::Attestation(_)) => {
+                if d == Decision::Approved {
+                    "revocation_attested"
+                } else {
+                    "attestation_rejected"
+                }
+            }
             Action::Approve => "approval",
             Action::Stop => "stop",
             Action::Resume => "resume",
         };
-        b.event(&mut tx, Some(i), kind, d).await?;
+        self.event(&mut tx, kind, d).await?;
         tx.commit().await?;
         Ok(d)
     }

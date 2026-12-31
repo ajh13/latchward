@@ -192,3 +192,13 @@ proof, without authorizing replacement. Assume independent, continuous
 authority storage and one trusted fixture directory. A missing authority
 fails closed. Rolling back all stores together is outside this proof. Old
 journals without a provisioned authority cannot be upgraded by guessing.
+
+### Single-operator revocation attestation
+
+Only a verified passkey challenge in a private review can attest the exact
+lost generation, loss event, synthetic revocation proof and proposed
+successor. Bind the service, environment, repository and starting revision,
+policy, STOP epoch, expiry and broker nonce. The typed target confirms
+the successor fingerprint. Keep this security event separate from ordinary
+approvals. An attestation cannot authorize a deployment, clear a slot,
+resume a generation or stand for another successor. Recheck at use.

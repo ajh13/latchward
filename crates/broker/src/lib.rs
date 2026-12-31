@@ -4,7 +4,7 @@ mod audit;
 pub use audit::inspect;
 pub mod deployment;
 mod deployment_control;
-mod replacement;
+pub mod replacement;
 use deployment_control::ControlRequest;
 pub mod github;
 mod identity;
