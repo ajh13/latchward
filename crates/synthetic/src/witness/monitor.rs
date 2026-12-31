@@ -1,5 +1,6 @@
 //! Owner-held fixture. Only the witness supplies the independent copy.
 //! The worker receives neither this handle nor any checkpoint read API.
+pub mod history;
 use super::{MAX_EVENT_BYTES, batch::Cursor, store::Verifier};
 use latchward_core::Digest;
 use sqlx::{
@@ -8,7 +9,7 @@ use sqlx::{
 };
 use std::path::Path;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Alert {
     MissingBroker,
     MissingWitness,

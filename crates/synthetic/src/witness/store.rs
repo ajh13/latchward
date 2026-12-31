@@ -60,6 +60,9 @@ pub struct Verifier {
     schema: Digest,
 }
 impl Verifier {
+    pub(super) fn stream(&self) -> Stream {
+        self.stream
+    }
     /// Verify the exact outstanding request as well as the signature.
     /// The caller still checks time bounds and commits the cursor.
     pub fn verify(&self, prior: Cursor, request: &[u8], proof: &[u8]) -> Result<Verified, Fault> {

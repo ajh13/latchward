@@ -90,8 +90,10 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   signed prefix against an independently retained identity and head.
 - [x] [Checkpoint comparison](evidence/witness.md#independent-checkpoint-comparison)
   checks both copies and the prior pin in one witness snapshot.
-- [ ] Persist monitor history, including failed and duplicate attempts.
-  Verify elapsed time, heartbeat freshness and independent alerts.
+- [x] [Transport history](evidence/witness.md#monitor-transport-history)
+  records attempts, failures, matched receipts, repeats and alarms.
+- [ ] Replay monitor history under independent pins. Check interrupted
+  attempts, retained quarantine, clock bounds and heartbeat alerts.
 - [ ] Integrate safe producers, schema negotiation and transactional
   queue, delivery worker, lag and Red custody checks, then restore gates.
 
