@@ -196,4 +196,5 @@ mod history;
 mod lag;
 mod monitor;
 mod reopen;
+mod source;
 mod timing;

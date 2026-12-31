@@ -222,3 +222,32 @@ a signed different prefix and a late retry that drains the backlog
 while the checkpoint remains stale. The component models one run
 with trusted, ordered commit observations in memory. Atomic publication,
 durable queue recovery and audited broker enforcement are still open.
+
+## Source transaction
+
+A broker decision must never outlive a failed audit write. On a fresh
+synthetic source, consume the caller's SQLite writer transaction.
+Validate every event under the fixture reader version, append each
+canonical event with its chain position and commit only after the
+whole group succeeds. Roll back the decision and every earlier row on
+any error. Send nothing inside the transaction. Use the immutable
+rows themselves as the queue.
+
+Retain the source head independently of the file in this exercise.
+Bind the clock run and pre-commit tick with the event position. Fail
+closed on a changed stream or damaged prefix. Signal rejected writes
+to the fixture owner outside the rolled-back transaction. Never
+initialize over a populated source or enroll an existing legacy log.
+
+[Publisher tests](../../crates/broker/src/tests/witness/source.rs)
+use a disposable decision table, a pinned v1 reader and an independent
+clock run ID. The publisher checks the full prefix on every new group.
+This is linear in the current log size and holds the writer for the
+check. A cancelled commit with an uncertain outcome requires comparing
+the file with independent evidence before further work. Any head
+mismatch prevents extension. No automatic repair.
+
+The source models storage only. It relies on a trusted producer for
+event meaning, independent opaque identifiers and the tick immediately
+before commit. The existing broker still writes its legacy audit rows.
+No cutover, schema upgrade, active delivery or end-to-end gate credit.

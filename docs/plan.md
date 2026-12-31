@@ -100,8 +100,12 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   ticks and check lag before applying partial acknowledgements.
 - [ ] Integrate durable independent outage alerts and worker recovery
   against the verified monitor position.
-- [ ] Integrate safe producers, schema negotiation and transactional
-  queue, delivery worker, lag and Red custody checks, then restore gates.
+- [x] [Source transaction](evidence/witness.md#source-transaction) · Roll
+  back the whole fixture decision on schema or queue insertion failure.
+- [ ] Exercise successful SQL statements that insert zero evidence rows.
+  Check durable custody, monitor, broker and executor writes before credit.
+- [ ] Persist the exact outstanding batch and atomic receipt cursor. Integrate
+  safe producers, negotiation, delivery, lag and Red custody, then restore.
 
 ## Remaining v0.2 queue
 
