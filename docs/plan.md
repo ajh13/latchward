@@ -80,7 +80,9 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 
 - [x] [Event boundary](evidence/witness.md#event-boundary) · Canonical
   fixture format, explicit closure absence and negative decoder tests.
-- [ ] Pin owner, source and witness. Verify contiguous ranges, signed
+- [x] [Batch boundary](evidence/witness.md#batch-boundary) · Reject
+  discontinuity, cross-stream substitution, oversized ranges and rollback.
+- [ ] Pin owner, source and witness. Verify signed
   checkpoints, heartbeat freshness, replay and independent monitoring.
 - [ ] Integrate safe producers, schema negotiation and transactional
   queue, delivery worker, lag and Red custody checks, then restore gates.

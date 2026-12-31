@@ -19,3 +19,18 @@ tell whether a producer supplied a guessable hash in a fixed-width field.
 Actual producers must use an independent opaque ID mapping. Never forward
 the legacy JSON or drop its fields silently. Broker integration, producer
 provenance, activation, backlog handling and custody remain open.
+
+## Batch boundary
+
+The sender must persist the exact canonical batch. The decoder checks the
+independently pinned stream and prior checkpoint, every row including
+its predecessor, and the claimed terminal position. A recomputed outer
+digest cannot rescue a broken middle link. The first row must immediately
+follow the last committed sequence. Owner, source, stream ID and generation
+are part of the chain domain. Count all encoded bytes, including framing.
+Reject the whole batch on overflow. Never truncate the proposed range.
+
+An empty batch is a heartbeat, bound to a challenge and the same position.
+It can advance a checkpoint only. The broker still needs to prove that
+its own pending queue is empty before treating this as catch-up.
+The versioned range uses checked counters. Exhaustion is an error.

@@ -100,3 +100,4 @@ fn legacy_admission_cannot_claim_a_schema_two_floor() {
     assert!(legacy.encode().is_err());
     assert!(Event::decode(&canonical(&legacy).unwrap()).is_err());
 }
+mod batches;
