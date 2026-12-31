@@ -1,6 +1,6 @@
 <script lang="ts">
   import {onMount} from 'svelte'
-  type Summary = {closure?:boolean, attestation?:boolean, control:string, hash:string, status:string, lane:string, target:string, action:string,
+  type Summary = {prior?:string, closure?:boolean, attestation?:boolean, control:string, hash:string, status:string, lane:string, target:string, action:string,
     fields:[string,string][], expires:number, details:unknown}
   let item = $state<Summary>()
   let busy = $state(false)
@@ -16,7 +16,7 @@
     if(!item || busy)return
     busy=true
     try {
-      const request={action,hash:item.hash,confirm}
+      const request={action,hash:item.hash,prior:item.prior,confirm}
       const options=await post('/start',request)
       const publicKey=PublicKeyCredential.parseRequestOptionsFromJSON(options.publicKey)
       const credential=await navigator.credentials.get({publicKey}) as PublicKeyCredential

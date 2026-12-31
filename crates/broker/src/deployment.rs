@@ -624,3 +624,51 @@ impl Simulation {
         Ok(Phase::Aborted)
     }
 }
+
+impl Broker {
+    /// A new approval cannot inherit consent issued before an intervening
+    /// reservation. Standing requests also require a fresh nonce and free slot.
+    pub(super) async fn repeat_decision(
+        db: &mut Db,
+        i: &Intent,
+        decision: Decision,
+        approved: bool,
+    ) -> Result<Decision> {
+        let Operation::Deploy(p) = i.operation() else {
+            return Ok(decision);
+        };
+        if !matches!(
+            decision,
+            Decision::Allow | Decision::Pending | Decision::Approved
+        ) {
+            return Ok(decision);
+        }
+        let slot = hash(&(&p.service.provider_id, &p.environment.provider_id))?.hex();
+        let (busy,reused,incomplete,intervening):(bool,bool,bool,bool)=sqlx::query_as(
+            "WITH history AS (
+              SELECT v.seq,v.event,a.fence FROM audit v
+              LEFT JOIN admissions a ON a.intent=json_extract(v.event,'$.intent')
+              WHERE json_extract(v.event,'$.kind')='approved'
+                AND COALESCE(json_extract(v.event,'$.slot'),a.slot)=?
+             )
+             SELECT EXISTS(SELECT 1 FROM admissions a WHERE active AND (slot=? OR intent IN
+                        (SELECT json_extract(event,'$.intent') FROM history))),
+                    EXISTS(SELECT 1 FROM history WHERE json_extract(event,'$.reservation_nonce')=?),
+                    EXISTS(SELECT 1 FROM history WHERE fence IS NULL OR
+                           json_extract(event,'$.reservation_nonce') IS NULL),
+                    EXISTS(SELECT 1 FROM history WHERE seq>COALESCE(
+                      (SELECT MAX(seq) FROM audit WHERE json_extract(event,'$.kind')='approval'
+                       AND json_extract(event,'$.result')='Approved' AND json_extract(event,'$.intent')=?),0))"
+        ).bind(&slot).bind(&slot).bind(hash(&i.binding().nonce)?.hex()).bind(i.digest()?.hex())
+            .fetch_one(db).await?;
+        Ok(if reused {
+            Decision::Replay
+        } else if busy {
+            Decision::Conflict
+        } else if incomplete || (approved && intervening) {
+            Decision::Stale
+        } else {
+            decision
+        })
+    }
+}

@@ -359,6 +359,7 @@ impl Broker {
         {
             d = Decision::Denied;
         }
+        d = Self::repeat_decision(&mut tx, i, d, approved).await?;
         let mut fence = None;
         if d == Decision::Allow {
             let slot = match i.operation() {

@@ -452,8 +452,15 @@ fn operator_fixture() -> (
 async fn approve(b: Arc<Broker>, i: &Intent) {
     let digest = i.digest().unwrap().hex();
     let (r, mut key) = review(b.clone(), i.clone());
+    let view = r.summary().await.unwrap();
+    assert_eq!(view["hash"], digest);
     let options = r
-        .start(Action::Approve, &digest, &r.target())
+        .start_view(
+            Action::Approve,
+            &digest,
+            &r.target(),
+            serde_json::from_value(view["prior"].clone()).unwrap(),
+        )
         .await
         .unwrap();
     let proof = key.do_authentication(origin(), options).unwrap();

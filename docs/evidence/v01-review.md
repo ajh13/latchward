@@ -310,3 +310,16 @@ the change from Unknown to the attested disposition. A failed commit
 leaves the slot held and consumes the challenge. A second valid assertion
 cannot repeat a committed closure. Neither success nor failure resumes
 the executor, issues a deployment approval or changes its ledger.
+
+### Repeat review after a held deployment
+
+The private review shows the reservation digest and last state. At the
+incident threshold it also shows age, slot, recovery digest and latest
+verified receipt. Keep unresolved work visible even if a new request
+would otherwise fit standing policy. A challenge started before another
+reservation and a prior unspent approval cannot count as fresh review
+of a subsequent repeat. Compare the slot history during verification
+and admission. Compare the prior reservation digest from that specific
+view with broker history before issuing a challenge. Refreshing a second
+tab must not refresh the first. Reject a previously admitted deployment nonce on that
+slot, including after cancellation and a changed expiry.

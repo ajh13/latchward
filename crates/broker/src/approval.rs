@@ -21,11 +21,13 @@ pub(crate) enum Action {
     Stop,
     Resume,
 }
+type Prior = Option<(String, String, bool)>;
 struct Challenge {
     state: PasskeyAuthentication,
     action: Action,
     until: u32,
     epoch: u32,
+    prior: Prior,
 }
 use crate::replacement::ReplacementRequest;
 enum Subject {
@@ -121,7 +123,7 @@ impl Review {
             Subject::Closure(a) => a.event(&self.broker, db, kind, d).await,
         }
     }
-    async fn prior(&self, db: &mut Db) -> Result<Option<(String, String, bool)>> {
+    async fn prior(&self, db: &mut Db) -> Result<Prior> {
         let Subject::Intent(i) = &self.subject else {
             return Ok(None);
         };
@@ -134,7 +136,9 @@ impl Review {
                  SELECT 1 FROM executor_control WHERE verifier=r.verifier
              ) THEN 'Unknown' ELSE r.phase END,a.active
              FROM admissions a JOIN rollouts r ON a.intent=r.intent
-             WHERE a.slot=? ORDER BY a.fence DESC LIMIT 1",
+             LEFT JOIN audit v ON json_extract(v.event,'$.intent')=a.intent
+               AND json_extract(v.event,'$.kind')='approved'
+             WHERE COALESCE(json_extract(v.event,'$.slot'),a.slot)=? ORDER BY a.fence DESC LIMIT 1",
         )
         .bind(slot)
         .fetch_optional(db)
@@ -169,10 +173,7 @@ impl Review {
                 };
             }
         }
-        if d == Decision::Pending && self.prior(db).await?.is_some_and(|(_, _, active)| active) {
-            return Ok(Decision::Conflict);
-        }
-        Ok(d)
+        Broker::repeat_decision(db, i, d, d == Decision::Approved).await
     }
     pub(crate) fn target(&self) -> String {
         let t = match &self.subject {
@@ -183,7 +184,7 @@ impl Review {
         format!("{} · {} #{}", t.name, t.provider_id, t.generation)
     }
     pub async fn summary(&self) -> Result<Value> {
-        let mut db = self.broker.pool.acquire().await?;
+        let mut db = self.broker.pool.begin().await?;
         let d = self.status(&mut db).await?;
         let i = match &self.subject {
             Subject::Intent(i) => i,
@@ -202,18 +203,43 @@ impl Review {
                 }));
             }
         };
+        let mut displayed = None;
         let mut fields = vec![("Workload", i.task().principal.workload.clone())];
         let action = match i.operation() {
             Operation::Deploy(p) => {
-                if let Some((id, phase, active)) = self.prior(&mut db).await? {
+                let prior = self.prior(&mut db).await?;
+                displayed = prior.as_ref().map(hash).transpose()?;
+                if let Some((id, phase, active)) = prior {
+                    let incident = self
+                        .broker
+                        .incidents(&mut db)
+                        .await?
+                        .into_iter()
+                        .find(|case| case.intent.hex() == id);
                     let status = if active
-                        && matches!(phase.as_str(), "Executing" | "Approved" | "Unknown")
+                        && (incident.is_some()
+                            || matches!(phase.as_str(), "Executing" | "Approved" | "Unknown"))
                     {
                         "Unknown · held"
                     } else {
                         &phase
                     };
                     fields.push(("Prior reservation", format!("{status} · {id}")));
+                    if let Some(case) = incident {
+                        fields.push(("Held for", format!("{}s", case.age_seconds)));
+                        for (label, value) in [
+                            ("Slot", case.slot),
+                            ("Admission", case.admission),
+                            ("Receipt", case.receipt),
+                        ] {
+                            fields.push((
+                                label,
+                                value
+                                    .map(|d| d.hex())
+                                    .unwrap_or_else(|| "Unavailable".to_owned()),
+                            ));
+                        }
+                    }
                 }
                 fields.extend([
                     ("Environment", p.environment.name.clone()),
@@ -251,14 +277,25 @@ impl Review {
             ),
         ));
         Ok(
-            json!({"control":Broker::control_status(&mut db).await?,"hash":i.digest()?,"action":action,"target":self.target(),"fields":fields,"status":format!("{d:?}"),"lane":i.lane(),"expires":i.binding().expires,"details":i}),
+            json!({"control":Broker::control_status(&mut db).await?,"hash":i.digest()?,"prior":displayed,"action":action,"target":self.target(),"fields":fields,"status":format!("{d:?}"),"lane":i.lane(),"expires":i.binding().expires,"details":i}),
         )
     }
+    #[cfg(test)]
     pub(crate) async fn start(
         &self,
         action: Action,
         digest: &str,
         confirm: &str,
+    ) -> Result<RequestChallengeResponse> {
+        self.start_view(action, digest, confirm, None).await
+    }
+
+    pub(crate) async fn start_view(
+        &self,
+        action: Action,
+        digest: &str,
+        confirm: &str,
+        displayed: Option<Digest>,
     ) -> Result<RequestChallengeResponse> {
         let b = &self.broker;
         let mut tx = b.begin().await?;
@@ -267,12 +304,18 @@ impl Review {
             Subject::Attestation(_) | Subject::Closure(_) => true,
             Subject::Intent(i) => i.lane() == Lane::Red,
         };
+        let prior = self.prior(&mut tx).await?;
         let reason = if digest != self.digest()?.hex()
             || (action == Action::Approve && red && confirm != self.target())
         {
             Decision::Mismatch
         } else if self.until <= b.now() {
             Decision::Expired
+        } else if action == Action::Approve
+            && status == Decision::Pending
+            && prior.as_ref().map(hash).transpose()? != displayed
+        {
+            Decision::Stale
         } else if action == Action::Approve {
             status
         } else {
@@ -296,6 +339,7 @@ impl Review {
             action,
             until,
             epoch,
+            prior,
         });
         Ok(options)
     }
@@ -330,6 +374,7 @@ impl Review {
                 };
                 Broker::request_control(&mut tx, request).await?
             }
+            Some(ref challenge) if challenge.prior != self.prior(&mut tx).await? => Decision::Stale,
             _ if let Subject::Closure(a) = &self.subject => a.close(b, &mut tx).await?,
             _ if matches!(self.subject, Subject::Attestation(_)) => {
                 match self.status(&mut tx).await? {
@@ -410,6 +455,7 @@ struct Body {
     hash: String,
     confirm: String,
     credential: Option<PublicKeyCredential>,
+    prior: Option<Digest>,
 }
 type Reply<T> = std::result::Result<Json<T>, StatusCode>;
 async fn summary(State(r): State<Arc<Review>>, h: HeaderMap) -> Reply<Value> {
@@ -425,7 +471,7 @@ async fn start(
     Json(b): Json<Body>,
 ) -> Reply<RequestChallengeResponse> {
     r.private(&h)?;
-    r.start(b.action, &b.hash, &b.confirm)
+    r.start_view(b.action, &b.hash, &b.confirm, b.prior)
         .await
         .map(Json)
         .map_err(|_| StatusCode::FORBIDDEN)

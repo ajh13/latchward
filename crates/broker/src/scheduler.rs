@@ -48,8 +48,13 @@ impl Broker {
     }
 
     pub async fn recovery_incidents(&self) -> Result<Vec<RecoveryIncident>> {
+        let mut db = self.pool.acquire().await?;
+        self.incidents(&mut db).await
+    }
+
+    pub(super) async fn incidents(&self, db: &mut Db) -> Result<Vec<RecoveryIncident>> {
         Ok(self
-            .held()
+            .held(db)
             .await?
             .into_iter()
             .filter(|h| h.reported.is_some() || h.incident.age_seconds >= INCIDENT)
@@ -57,7 +62,7 @@ impl Broker {
             .collect())
     }
 
-    async fn held(&self) -> Result<Vec<Held>> {
+    async fn held(&self, db: &mut Db) -> Result<Vec<Held>> {
         // Only active deployments. Missing reconstruction records cannot
         // hide a reservation. Age and backoff survive a worker restart.
         let rows = sqlx::query(
@@ -76,7 +81,7 @@ impl Broker {
              json_extract(v.event,'$.kind')='approved'
              WHERE a.active=1 AND (a.slot IS NOT NULL OR r.intent IS NOT NULL) ORDER BY a.fence",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(db)
         .await?;
         let now = self.now();
         rows.iter()
@@ -109,7 +114,11 @@ impl Broker {
 
     pub(super) async fn recovery_scan(&self, sim: &Mutex<Simulation>, due: Instant) -> Result<()> {
         let deadline = due + BUDGET;
-        for held in self.held().await? {
+        let cases = {
+            let mut db = self.pool.acquire().await?;
+            self.held(&mut db).await?
+        };
+        for held in cases {
             if held
                 .reported
                 .is_some_and(|at| self.now().saturating_sub(at) < RETRY)

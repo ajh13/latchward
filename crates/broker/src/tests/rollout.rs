@@ -1052,5 +1052,6 @@ mod cold_start;
 mod loss;
 mod observations;
 mod recovery;
+mod repeat;
 mod replacement;
 mod scheduler;
