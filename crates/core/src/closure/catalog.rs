@@ -179,3 +179,28 @@ impl Catalog {
         })
     }
 }
+
+impl Catalog {
+    pub(super) fn with_choice(&self, program: &envelope::Choice) -> Result<Self, Error> {
+        // Both recipients must be direct canonical leaves. An alias,
+        // secondary trigger or missing branch invalidates this proof.
+        for branch in [false, true] {
+            let leaf = self.rows.get(program.select(branch)).ok_or(Error::Scope)?;
+            if !leaf.outbound.as_ref().is_some_and(BTreeSet::is_empty) {
+                return Err(Error::Scope);
+            }
+        }
+        let mut rows = self.rows.clone();
+        let source = rows.get_mut(program.source()).ok_or(Error::Scope)?;
+        if source.outbound.is_some() || source.evidence != program.evidence()? {
+            return Err(Error::Scope);
+        }
+        source.outbound = Some([program.branch(false)?, program.branch(true)?].into());
+        Self::new(
+            self.publisher,
+            self.version,
+            rows.into_iter().collect(),
+            self.aliases.values().cloned().collect(),
+        )
+    }
+}

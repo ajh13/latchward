@@ -51,3 +51,21 @@ Exercise missing and changed dependencies independently. Keep the
 argument digest separate from the destination through aliases and
 bind the exact operation as the root input. This resolver does not
 issue permits, grant access or change schema-1 execution.
+
+## Bounded uncertainty
+
+Use one synthetic proof for a dynamic identity read. The fixture
+configuration can choose between exactly two predeclared identity
+records. Its only selector accepts a boolean. The evidence must name
+the exact closed program, configuration input, both destinations and
+generations. The catalog supplies both identities as canonical leaves.
+An unrecognized program, alias substitution, second missing rule or
+unbounded repetition cannot use this proof. In particular, a list
+of suggested destinations is insufficient.
+
+Resolve from scratch with both possible reads, including both floors
+and permits. Keep the original uncertainty reason and Red floor.
+Changing either branch invalidates the proof. The review bound counts
+distinct destination/action pairs including the root. It does not
+truncate graph inputs. This tests review eligibility only. At dispatch
+the executor must recompute the binding and use only the bound selector.

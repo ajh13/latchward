@@ -1,6 +1,7 @@
 //! D18. Pure resolution over a pinned, trusted source. No wire decoder
 //! and no authority to execute, including for complete graphs.
 pub mod catalog;
+pub mod envelope;
 pub mod seed;
 use crate::{Digest, Effects, Error, Lane, Tier, Verb, classify};
 use serde::Serialize;
@@ -176,7 +177,7 @@ impl Graph {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Debug)]
 pub enum Unmodeled {
     MissingRules,
     Unbounded,
