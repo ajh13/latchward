@@ -129,7 +129,7 @@ impl Broker {
         Ok(())
     }
 
-    async fn recovered_intent(&self, id: Digest) -> Result<Intent> {
+    pub(super) async fn recovered_intent(&self, id: Digest) -> Result<Intent> {
         let mut tx = self.begin().await?;
         let row = sqlx::query(
             "SELECT c.body,a.slot,a.fence,r.commit_id,r.artifact,r.verifier,e.issuer,
