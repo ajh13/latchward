@@ -203,3 +203,146 @@ fn incompatible_generations_cannot_share_a_snapshot() {
         Err(Error::Scope)
     ));
 }
+
+use super::catalog::{Alias, Catalog};
+// Resolving a name must preserve the caller's exact argument digest.
+fn via(from: u32, to: u32) -> Visit {
+    Visit {
+        resource: key(from).resource,
+        ..key(to)
+    }
+}
+fn alias(from: u32, to: u32) -> Alias {
+    Alias {
+        from: key(from).resource,
+        to: key(to).resource,
+        sensitivity: Sensitivity::Ordinary,
+        evidence: hash(&(from, to)).unwrap(),
+    }
+}
+fn catalog(rows: Vec<(u32, Rules)>, aliases: Vec<Alias>) -> Result<Catalog, Error> {
+    Catalog::new(
+        Digest::of(b"fixture"),
+        1,
+        rows.into_iter().map(|(i, r)| (key(i), r)).collect(),
+        aliases,
+    )
+}
+
+#[test]
+fn controller_alias_requires_self_deploy() {
+    let mut controller = key(2);
+    controller.resource.kind = Kind::Controller;
+    controller.input = key(1).input;
+    let mut mapping = alias(1, 2);
+    mapping.to = controller.resource.clone();
+    let root = row(0, [1]).1;
+    let rules = Rules {
+        sensitivity: Sensitivity::ControlPlane,
+        ..fact()
+    };
+    let c = Catalog::new(
+        Digest::of(b"fixture"),
+        1,
+        vec![(key(0), root), (controller.clone(), rules)],
+        vec![mapping],
+    )
+    .unwrap();
+    let g = complete(c.resolve(key(0), Tier::Enrolled).unwrap());
+    assert!(g.requires_self_deploy());
+    assert_eq!(g.lane(), Lane::Red);
+    assert_eq!(g.operations().count(), 2);
+    assert!(g.operations().any(|n| n.key == controller));
+}
+#[test]
+fn conflicting_aliases_and_dangling_references_fail_closed() {
+    for mappings in [
+        vec![alias(1, 0), alias(1, 2)],
+        vec![alias(1, 2), alias(2, 1)],
+        vec![alias(1, 3)],
+        vec![alias(0, 2)],
+    ] {
+        assert!(catalog(vec![row(0, []), row(2, [])], mappings).is_err());
+    }
+    assert!(catalog(vec![row(0, [1])], vec![]).is_err());
+    assert!(catalog(vec![row(0, []), row(0, [0])], vec![]).is_err());
+    let mut stale = alias(1, 0);
+    stale.to.generation = 2;
+    assert!(catalog(vec![row(0, [])], vec![stale]).is_err());
+}
+#[test]
+fn alias_depth_and_edges_share_the_graph_budget() {
+    let path = |n: u32| {
+        catalog(vec![row(n, [])], (0..n).map(|i| alias(i, i + 1)).collect())
+            .unwrap()
+            .resolve(via(0, n), Tier::Enrolled)
+            .unwrap()
+    };
+    assert_eq!(complete(path(8)).operations().count(), 1);
+    unmodeled(path(9), Unmodeled::Depth);
+    let mut leaf = fact();
+    leaf.outbound = Some(
+        (0..256)
+            .map(|i| Link {
+                condition: hash(&i).unwrap(),
+                ..edge(1)
+            })
+            .collect(),
+    );
+    let c = catalog(vec![(1, leaf)], vec![alias(0, 1)]).unwrap();
+    unmodeled(
+        c.resolve(via(0, 1), Tier::Enrolled).unwrap(),
+        Unmodeled::Edges,
+    );
+}
+#[test]
+fn alias_floor_and_evidence_survive_canonicalization() {
+    let mut a = alias(0, 1);
+    a.sensitivity = Sensitivity::Protected;
+    let make = |a| catalog(vec![row(2, [])], vec![a, alias(1, 2)]).unwrap();
+    let c = make(a.clone());
+    let g = complete(c.resolve(via(0, 2), Tier::Enrolled).unwrap());
+    assert_eq!(g.operations().next().unwrap().floor, Lane::Yellow);
+    let other = catalog(vec![row(2, [])], vec![alias(1, 2), a.clone()]).unwrap();
+    assert_eq!(c.digest(), other.digest());
+    a.evidence = hash(&"remapped").unwrap();
+    assert_ne!(make(a).digest(), c.digest());
+    let mut different = key(0);
+    different.input = hash(&"other").unwrap();
+    assert!(c.resolve(different, Tier::Enrolled).is_err());
+}
+
+#[test]
+fn forged_alias_edges_and_empty_permissions_cannot_hide_a_write() {
+    let mut forged = edge(1);
+    forged.flow = Flow::Alias;
+    let bad = Rules {
+        outbound: Some([forged].into()),
+        ..fact()
+    };
+    assert!(catalog(vec![(0, bad), row(1, [])], vec![]).is_err());
+    let empty = Rules {
+        effects: Effects::new(),
+        ..fact()
+    };
+    assert!(catalog(vec![(0, empty)], vec![]).is_err());
+    let mut controller = key(0);
+    controller.resource.kind = Kind::Controller;
+    assert!(
+        Catalog::new(
+            Digest::of(b"fixture"),
+            1,
+            vec![(controller, fact())],
+            vec![]
+        )
+        .is_err()
+    );
+}
+#[test]
+fn control_plane_alias_cannot_shed_self_deploy_on_an_ordinary_destination() {
+    let mut mapping = alias(0, 1);
+    mapping.sensitivity = Sensitivity::ControlPlane;
+    let c = catalog(vec![row(1, [])], vec![mapping]).unwrap();
+    let g = complete(c.resolve(via(0, 1), Tier::Enrolled).unwrap());
+    assert!(g.requires_self_deploy());
+}
