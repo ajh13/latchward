@@ -270,3 +270,11 @@ The [transport test](../../crates/broker/src/tests/witness/history.rs)
 blocks an unrecorded attempt without moving the monitor pin. These
 tests inject a skipped write in a disposable database. They do not
 prove isolation from a malicious database administrator.
+
+[Authorization write cases](../../crates/broker/src/tests/authority_writes.rs)
+check that an ignored request binding, task charge or grant debit
+prevents fake GitHub access. If an approval spend fails, the reservation,
+task charge and success event must all roll back. A subsequent successful
+reservation still consumes the approval exactly once. Preserve storage
+failures as unavailable, with no claim that issuance or revocation
+succeeded. This does not resolve GitHub handoff atomicity.
