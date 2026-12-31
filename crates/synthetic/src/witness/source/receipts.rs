@@ -7,15 +7,17 @@ impl Publisher {
         self.lag.position()
     }
 
-    pub(super) fn ready(&mut self, now: Sample) -> Result<(), Fault> {
+    pub(super) fn ready(
+        &mut self,
+        now: Sample,
+    ) -> Result<crate::witness::timing::lag::Backlog, Fault> {
         if let Some(error) = self.blocked.or(self.lag.fault()) {
             return Err(error);
         }
         if now.tick < self.head.tick {
             return Err(Fault::Clock);
         }
-        self.lag.status(now)?;
-        Ok(())
+        self.lag.status(now)
     }
     pub(super) fn report(&mut self, fault: Fault) {
         if fault != Fault::Storage {
@@ -26,7 +28,11 @@ impl Publisher {
     // Recheck prior receipts against the independent cursor and their
     // original canonical requests. No progress is inferred from storage.
     pub(super) async fn delivery_prefix(&self, db: &mut SqliteConnection) -> Result<(), Fault> {
-        self.verify(db).await?;
+        self.verify(db, |_, _| {}).await?;
+        self.receipt_prefix(db).await
+    }
+
+    pub(super) async fn receipt_prefix(&self, db: &mut SqliteConnection) -> Result<(), Fault> {
         let (requests, proofs): (i64, i64) = sqlx::query_as(
             "SELECT (SELECT count(*) FROM source_outbox),count(*) FROM source_receipts",
         )

@@ -2,6 +2,7 @@
 //! and hands over its transaction. No external access while it is held.
 mod outbox;
 mod receipts;
+mod reopen;
 use super::{
     EVENT_VERSION, Event, Fault, MAX_EVENT_BYTES,
     batch::{Cursor, Row, Stream, Tip},
@@ -9,6 +10,7 @@ use super::{
     timing::{Credit, Sample, lag::Lag},
 };
 use latchward_core::{Digest, hash};
+pub use reopen::SourcePin;
 use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -30,6 +32,7 @@ impl Head {
 pub struct Publisher {
     stream: Stream,
     genesis: Head,
+    schema: Digest,
     head: Head,
     lag: Lag,
     blocked: Option<Fault>,
@@ -40,14 +43,8 @@ impl Publisher {
     /// strict v1 codec. Each independent monotonic clock run has a new ID.
     pub async fn create(db: &SqlitePool, pins: &Verifier, run: Digest) -> Result<Self, Fault> {
         let stream = pins.stream();
-        let link = hash(&("source-genesis-v1", pins.identity()?, EVENT_VERSION, run))
-            .map_err(|_| Fault::Encoding)?;
         let lag = Lag::new(pins.clone())?;
-        let genesis = Head {
-            tip: lag.position().tip,
-            tick: 0,
-            link,
-        };
+        let genesis = Head::genesis(pins, run)?;
         let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
         if sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM sqlite_schema)")
             .fetch_one(&mut *tx)
@@ -59,12 +56,14 @@ impl Publisher {
             .execute(&mut *tx)
             .await?;
         sqlx::query("INSERT INTO source_identity VALUES(1,?) RETURNING 1")
-            .bind(link.hex())
+            .bind(genesis.link.hex())
             .fetch_one(&mut *tx)
             .await?;
+        let schema = reopen::schema(&mut tx).await?;
         tx.commit().await?;
         Ok(Self {
             stream,
+            schema,
             head: genesis,
             lag,
             blocked: None,
@@ -101,7 +100,7 @@ impl Publisher {
         if events.is_empty() {
             return Err(Fault::Schema);
         }
-        self.verify(&mut tx).await?;
+        self.verify(&mut tx, |_, _| {}).await?;
         let mut tips = Vec::with_capacity(events.len());
         let mut next = self.head;
         for event in events {
@@ -126,7 +125,11 @@ impl Publisher {
 
     // The fixture deliberately replays the prefix before extending it.
     // Never skip an unreadable event or infer a new head from this file.
-    async fn verify(&self, db: &mut SqliteConnection) -> Result<(), Fault> {
+    async fn verify(
+        &self,
+        db: &mut SqliteConnection,
+        mut observe: impl FnMut(Tip, u64),
+    ) -> Result<(), Fault> {
         let pin: String = sqlx::query_scalar("SELECT pin FROM source_identity WHERE slot=1")
             .fetch_one(&mut *db)
             .await?;
@@ -154,6 +157,7 @@ impl Publisher {
                 Event::decode(&body)?,
                 u64::try_from(tick).map_err(|_| Fault::Clock)?,
             )?;
+            observe(prior.tip, prior.tick);
             if head != prior.tip.head.hex() || link != prior.link.hex() {
                 return Err(Fault::Chain);
             }

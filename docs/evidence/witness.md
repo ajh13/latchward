@@ -393,3 +393,36 @@ attempt replays the full local history under the writer lock. This is
 a single-run synthetic proof with linear verification cost. A failed
 write raises a fixture incident. Application access, independent alerts,
 monitor agreement, recovery and automatic delivery remain separate.
+
+## Source restart
+
+Reopening a healthy source requires an independently retained high-water
+mark. A complete older database can pass local chain checks. Refuse a
+different prefix, signer, run, schema or pending request. Verify the
+full file before resuming one writer. Restore no freshness credit from
+disk. Preserve the original exchange for retry and require verified
+catch-up before reporting healthy progress. This is separate from an
+exit from quarantine.
+
+[Restart cases](../../crates/broker/src/tests/witness/source/restart.rs)
+exercise [source reopen](../../crates/synthetic/src/witness/source/reopen.rs).
+
+- `source_reopens_after_lost_reply_and_needs_fresh_catch_up` drops the
+  publisher and closes the connection pool. Rebuild pending positions
+  and original ticks from verified rows. A pending heartbeat still
+  returns its original proof. Only a fresh challenge and a drained
+  backlog clear the timing block.
+- `source_restart_rejects_stale_pins_wrong_run_clock_and_schema` rejects
+  an earlier outbox state, changed verifier, different clock run,
+  backwards sample and lost immutability guard.
+- `valid_older_source_or_substituted_delivery_cannot_pass_reopen` and
+  `different_valid_receipt_at_same_position_fails_source_reopen` reject
+  individually valid histories against the expected commitment.
+
+A trusted fixture owner retains a fixed-size pin in memory outside
+SQLite, including source head, schema, receipt cursor, clock observations
+and pending digest. Require the latest healthy pin, continuous clock
+run, exclusive writer and independent incident status. The pin cannot
+resolve an ambiguous local commit, joint rollback or a lost clock.
+No process-death recovery of that owner, monitor agreement, application
+access decision or automatic quarantine exit is proven.
