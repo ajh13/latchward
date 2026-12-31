@@ -57,6 +57,7 @@ These are open decisions. D13 still governs the fixture-only implementation.
 - [D14 · Which revision may run?](decisions/0014-revision-authority.md)
 - [D15 · When may staging update without a prompt?](decisions/0015-staging-grant.md)
 - [D16 · What happens to the incumbent broker?](decisions/0016-broker-transition.md)
+- [D20 · Who authorizes the first schema-2 catalog?](decisions/0020-first-catalog.md)
 
 ## Approved v0.2 designs
 

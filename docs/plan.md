@@ -68,6 +68,9 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   Equality does not authorize admission.
 - [x] [Scoped Cedar diagnostics](evidence/effect-closure.md#scoped-policy-diagnostics)
   check every input with audited results, separate from the legacy bundle.
+- [ ] Decide [first catalog authority](decisions/0020-first-catalog.md).
+  The proposed initial trust pins require review and a merged decision
+  before implementation. Neither the candidate nor schema 1 can authorize it.
 - [ ] Reviewed catalog publication, scoped grants, pinned policy, review and
   atomic permits. Recheck the full binding at admission and dispatch.
 - [ ] Schema 2 cutover, executor enforcement and witnessed recovery.
