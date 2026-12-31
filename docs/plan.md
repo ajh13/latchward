@@ -32,13 +32,15 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] **Closure evidence review** · Check the admitted plan against
   the paired observations and original generation. Keep damaged cases
   visible and held. A proposal grants no authority.
-- [ ] **Attested closure** · Require independent evidence, a durable fence
-  and exact fresh consent. Surface incidents in the review UI.
+- [x] **Attested closure** · [Passkey tests](../crates/broker/src/tests/rollout/closure.rs)
+  cover fresh consent, revoked authority, rechecks, replay and atomic
+  release of one exact reservation after permanent executor loss.
+- [ ] **Incident visibility** · Show the held slot, age and evidence in
+  private review and verify the repeat-review interlock.
 
 ## Remaining v0.2 queue
 
-1. [D17](decisions/0017-stop-reconciliation.md) independently attested Unknown
-   closure, review UI and repeat-review interlock. Verify signed history,
+1. [D17](decisions/0017-stop-reconciliation.md) review UI and repeat-review interlock. Verify signed history,
    crash boundaries and stale restore behavior before marking complete.
 2. [D18](decisions/0018-effect-closure.md) synthetic effect closure,
    permits and schema migration. Coordinate the rollback floor with D19.

@@ -1,6 +1,6 @@
 <script lang="ts">
   import {onMount} from 'svelte'
-  type Summary = {attestation?:boolean, control:string, hash:string, status:string, lane:string, target:string, action:string,
+  type Summary = {closure?:boolean, attestation?:boolean, control:string, hash:string, status:string, lane:string, target:string, action:string,
     fields:[string,string][], expires:number, details:unknown}
   let item = $state<Summary>()
   let busy = $state(false)
@@ -22,7 +22,7 @@
       const credential=await navigator.credentials.get({publicKey}) as PublicKeyCredential
       const result=await post('/finish',{...request,credential:credential.toJSON()})
       if(action==='approve'){
-        message=result.status
+        message=item.closure && result.status==='Approved' ? 'Reservation closed. Executor control is unchanged.' : result.status
         item.status=result.status
       } else {
         item=await post('/review',{})
@@ -48,7 +48,7 @@
     {#if item.lane==='Red'}
       <label>Type the target to confirm<input bind:value={confirm} autocomplete="off"/></label>
     {/if}
-    <button disabled={busy||item.status!=='Pending'||(item.lane==='Red'&&confirm!==item.target)} onclick={()=>decide('approve')}>{item.attestation ? 'Attest revocation with passkey' : 'Approve with passkey'}</button>
+    <button disabled={busy||item.status!=='Pending'||(item.lane==='Red'&&confirm!==item.target)} onclick={()=>decide('approve')}>{item.closure ? 'Attest and close with passkey' : item.attestation ? 'Attest revocation with passkey' : 'Approve with passkey'}</button>
     <footer>
       <button disabled={busy} onclick={()=>decide('stop')}>STOP</button>
       <button disabled={busy || !['Broker paused','STOP effective'].includes(item.control)} onclick={()=>decide('resume')}>Resume</button>

@@ -297,3 +297,16 @@ including the previous ledger on rollback and health evidence on commit.
 Never treat a timeout, a caller's chosen disposition, or a replacement
 baseline as proof. Bind the disposition, evidence, fence, versions, STOP
 epoch, nonce and expiry together. A proposal leaves the slot held.
+
+### Passkey-bound closure
+
+Only the private operator review can confirm a proposed disposition.
+Require exact target confirmation and a fresh verified passkey assertion.
+After the challenge, re-read the admission, phase, evidence, loss,
+revocation, epoch and time under the broker writer lock. Release exactly
+one matching reservation and append its attestation in the same commit.
+Record who closed it, why, which evidence was checked, the last phase and
+the change from Unknown to the attested disposition. A failed commit
+leaves the slot held and consumes the challenge. A second valid assertion
+cannot repeat a committed closure. Neither success nor failure resumes
+the executor, issues a deployment approval or changes its ledger.

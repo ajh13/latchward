@@ -144,7 +144,7 @@ async fn attestation_rechecks_epoch_and_expiry() {
 
 use crate::replacement::Candidate;
 
-async fn attest(l: &Lab, candidate: &Candidate) {
+pub(super) async fn attest(l: &Lab, candidate: &Candidate) {
     let request = candidate.request();
     let (r, mut key) = ceremony(l, request);
     let digest = request.digest().unwrap().hex();

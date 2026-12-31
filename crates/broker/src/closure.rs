@@ -28,7 +28,7 @@ struct Findings {
 pub struct ClosureRequest {
     findings: Findings,
     nonce: Digest,
-    expires: u32,
+    pub(super) expires: u32,
 }
 
 impl ClosureRequest {
@@ -206,5 +206,132 @@ impl Broker {
             observed: pair.outcome.observed,
             reason: "ExecutorStoreLost",
         }))
+    }
+}
+
+impl ClosureRequest {
+    pub(super) fn target(&self) -> String {
+        format!(
+            "Slot {} · fence {}",
+            &self.findings.slot.hex()[..12],
+            self.findings.fence
+        )
+    }
+
+    pub(super) fn fields(&self) -> [(&'static str, String); 9] {
+        let f = &self.findings;
+        [
+            ("Reservation", f.intent.hex()),
+            ("Slot", f.slot.hex()),
+            ("Reason", f.reason.to_owned()),
+            ("Disposition", format!("Unknown → {:?}", f.disposition)),
+            ("Observed", f.observed.hex()),
+            ("Generation", f.lost.generation.hex()),
+            ("Revocation", f.revocation.hex()),
+            ("Evidence", f.evidence.hex()),
+            ("STOP epoch", f.epoch.to_string()),
+        ]
+    }
+
+    pub(super) async fn status(&self, b: &Broker, db: &mut Db) -> Result<Decision> {
+        let f = &self.findings;
+        let (epoch, policy): (u32, String) = sqlx::query_as("SELECT epoch,policy FROM control")
+            .fetch_one(&mut *db)
+            .await?;
+        if epoch != f.epoch {
+            return Ok(Decision::Stopped);
+        }
+        if b.now() >= self.expires {
+            return Ok(Decision::Expired);
+        }
+        if policy != f.policy || b.policy.fingerprint != f.policy {
+            return Ok(Decision::Stale);
+        }
+        let (proposed,closed):(bool,bool)=sqlx::query_as(
+            "SELECT EXISTS(SELECT 1 FROM audit WHERE json_extract(event,'$.kind')='closure_proposed'
+                AND json_extract(event,'$.request')=?),
+             EXISTS(SELECT 1 FROM audit WHERE json_extract(event,'$.kind')='unknown_closed'
+                AND json_extract(event,'$.intent')=?)"
+        ).bind(self.digest()?.hex()).bind(f.intent.hex()).fetch_one(db).await?;
+        Ok(if closed {
+            Decision::Replay
+        } else if proposed {
+            Decision::Pending
+        } else {
+            Decision::Denied
+        })
+    }
+
+    /// Called only on a verified assertion, in the outcome audit transaction.
+    pub(super) async fn close(&self, b: &Broker, db: &mut Db) -> Result<Decision> {
+        let status = self.status(b, db).await?;
+        if status != Decision::Pending {
+            return Ok(status);
+        }
+        let f = &self.findings;
+        if b.findings(db, f.intent).await?.as_ref() != Some(f) {
+            return Ok(Decision::Denied);
+        }
+        if b.now() >= self.expires {
+            return Ok(Decision::Expired);
+        }
+        let phase = match f.disposition {
+            Phase::Committed => "AttestedCommitted",
+            Phase::RolledBack => "AttestedRolledBack",
+            _ => return Ok(Decision::Denied),
+        };
+        let changed = sqlx::query(
+            "UPDATE admissions SET active=0 WHERE active=1 AND slot=? AND intent=? AND fence=?",
+        )
+        .bind(f.slot.hex())
+        .bind(f.intent.hex())
+        .bind(f.fence)
+        .execute(&mut *db)
+        .await?;
+        if changed.rows_affected() != 1 {
+            return Ok(Decision::Conflict);
+        }
+        let updated = sqlx::query("UPDATE rollouts SET phase=? WHERE intent=? AND phase=?")
+            .bind(phase)
+            .bind(f.intent.hex())
+            .bind(&f.prior)
+            .execute(db)
+            .await?;
+        if updated.rows_affected() != 1 {
+            return Err(Error::Storage);
+        }
+        Ok(Decision::Approved)
+    }
+
+    pub(super) async fn event(
+        &self,
+        b: &Broker,
+        db: &mut Db,
+        kind: &'static str,
+        d: Decision,
+    ) -> Result<()> {
+        let f = &self.findings;
+        let epoch: u32 = sqlx::query_scalar("SELECT epoch FROM control")
+            .fetch_one(&mut *db)
+            .await?;
+        let mut event = json!({"kind":kind,"request":self.digest()?,"intent":f.intent,
+            "at":b.now(),"epoch":epoch,"policy":b.policy.revision,"version":f.grant_version,
+            "result":format!("{d:?}")});
+        if kind == "unknown_closed" {
+            event["actor"] = json!("operator");
+            event["reason"] = json!(f.reason);
+            event["old"] = json!("Unknown");
+            event["last_phase"] = json!(f.prior);
+            event["new"] = json!(f.disposition);
+            event["slot"] = json!(f.slot);
+            event["fence"] = json!(f.fence);
+            event["released"] = json!(true);
+            event["evidence"] = json!(f.evidence);
+            event["observed"] = json!(f.observed);
+            event["generation"] = json!(f.lost.generation);
+            event["loss"] = json!(f.lost.loss);
+            event["revocation"] = json!(f.revocation);
+        }
+        b.append(db, event).await
     }
 }
