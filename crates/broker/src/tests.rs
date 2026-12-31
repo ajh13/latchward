@@ -785,6 +785,7 @@ async fn frame_limit_and_forgery() {
     assert_eq!(git.calls(), Some(0));
 }
 
+mod authority_writes;
 mod boundary;
 mod incident;
 mod quarantine;

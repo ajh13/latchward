@@ -104,8 +104,11 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   back the whole fixture decision on schema or queue insertion failure.
 - [x] [Ignored inserts](evidence/witness.md#ignored-evidence-writes) ·
   Require each audit, custody, monitor, ticket and receipt row.
-- [ ] Apply zero-row tests to required authority state changes. Verify
-  task and grant debits, approval spend, idempotency and control writes.
+- [x] [Authorization writes](../crates/broker/src/tests/authority_writes.rs)
+  require registration, task changes, approval issue and spend, budget
+  debits and idempotency before success.
+- [ ] Test control and executor state changes against skipped SQLite
+  updates, including restore and replacement.
 - [ ] Persist the exact outstanding batch and atomic receipt cursor. Integrate
   safe producers, negotiation, delivery, lag and Red custody, then restore.
 

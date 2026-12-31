@@ -323,11 +323,11 @@ impl Broker {
                 return Err(Error::Refused(Decision::UnknownResource));
             }
         }
-        sqlx::query("INSERT INTO deployment_scope VALUES(?,?,?)")
+        sqlx::query("INSERT INTO deployment_scope VALUES(?,?,?) RETURNING 1")
             .bind(hash(&s.service)?.hex())
             .bind(hash(&s.environment)?.hex())
             .bind(hash(&s.source.repository)?.hex())
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
         self.event(&mut tx, None, "bind", Decision::Allow).await?;
         tx.commit().await?;

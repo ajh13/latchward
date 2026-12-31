@@ -89,12 +89,12 @@ impl Channel {
             None => {
                 let nonce = Digest::of(&(b.ids)()?);
                 let expires = t.expires.min(b.now().saturating_add(600));
-                sqlx::query("INSERT INTO requests VALUES(?,?,?,?)")
+                sqlx::query("INSERT INTO requests VALUES(?,?,?,?) RETURNING 1")
                     .bind(key.hex())
                     .bind(shape.hex())
                     .bind(nonce.hex())
                     .bind(expires)
-                    .execute(&mut *tx)
+                    .fetch_one(&mut *tx)
                     .await?;
                 (nonce, expires)
             }
