@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 //! Synthetic service and registry with a local SQLite executor journal.
+mod authority;
+pub use authority::{Authority, generation};
 mod journal;
 mod planner;
 use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
@@ -45,7 +47,7 @@ impl Controller {
         path: &std::path::Path,
     ) -> Result<Self, Veto> {
         let signer = Ed25519KeyPair::generate().map_err(|_| Veto::Signature)?;
-        Self::with_identity(snapshot, issuer, path, signer).await
+        Self::with_identity(snapshot, issuer, path, signer, Authority::beside(path)).await
     }
 
     pub async fn with_identity(
@@ -53,6 +55,7 @@ impl Controller {
         issuer: Vec<u8>,
         path: &std::path::Path,
         signer: Ed25519KeyPair,
+        authority: Authority,
     ) -> Result<Self, Veto> {
         let state = State {
             control: EpochFence {
@@ -70,7 +73,10 @@ impl Controller {
             observed: snapshot.current.artifact,
         };
 
-        let mut journal = journal::Journal::create(path).await?;
+        let id = generation(state.control.broker, signer.public_key().as_ref())
+            .map_err(|_| Veto::Evidence)?;
+        let mut journal = journal::Journal::create(path, authority.clone()).await?;
+        authority.provision(id).await?;
         journal.append(&state, &signer).await?;
         Ok(Self {
             snapshot,
@@ -91,11 +97,13 @@ impl Controller {
         issuer: Vec<u8>,
         path: &std::path::Path,
         signer: Ed25519KeyPair,
+        authority: Authority,
         expected: Digest,
         acknowledged: u32,
     ) -> Result<Self, Veto> {
         let verifier = signer.public_key().as_ref();
-        let (journal, state) = journal::Journal::load(path, verifier, &snapshot, expected).await?;
+        let (journal, state) =
+            journal::Journal::load(path, verifier, &snapshot, expected, authority).await?;
         if state.control.broker != Digest::of(&issuer)
             || state.control.executor != Digest::of(verifier)
         {

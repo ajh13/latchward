@@ -4,6 +4,7 @@ mod audit;
 pub use audit::inspect;
 pub mod deployment;
 mod deployment_control;
+mod replacement;
 use deployment_control::ControlRequest;
 pub mod github;
 mod identity;
@@ -75,6 +76,7 @@ pub struct Grant {
     pub per_minute: u32,
 }
 pub struct Broker {
+    authority: latchward_synthetic::Authority,
     ids: Arc<dyn Fn() -> Result<[u8; 32]> + Send + Sync>,
     pool: SqlitePool,
     policy: Policy,
@@ -110,6 +112,7 @@ impl Broker {
             return Err(Error::Policy);
         }
         let b = Self {
+            authority: latchward_synthetic::Authority::beside(path),
             ids: Arc::new(identity::random),
             pool,
             policy,

@@ -172,11 +172,7 @@ impl Broker {
 }
 
 fn generation(issuer: Digest, verifier: &[u8]) -> Result<Digest> {
-    Ok(hash(&(
-        "executor-generation-v1",
-        issuer,
-        Digest::of(verifier),
-    ))?)
+    Ok(latchward_synthetic::generation(issuer, verifier)?)
 }
 
 pub(super) struct Handoff {

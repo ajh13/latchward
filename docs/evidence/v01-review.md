@@ -174,3 +174,21 @@ If delivery wins, the executor may resume before loss commits. Loss then
 advances the epoch and leaves STOP requested. This does not retract a
 previously applied resume or prove the unavailable executor is paused.
 As with seal, restructure this bounded local transaction before any RPC.
+
+### Synthetic revocation boundary
+
+A loss report alone cannot stop a disconnected copy with an unused signed
+ticket. Model the upstream authority with a separate SQLite file per
+generation in the trusted fixture directory. It contains only public hashes.
+The journal insert (the simulated effect) checks the exact generation is
+still enabled in the same SQLite statement. A revocation that commits
+first prevents an old process or restored journal from appending. Earlier
+effects remain Unknown until reconciled. No credential exists in the model.
+
+Require a recorded loss and a committed revocation attempt before accessing
+the authority. Bind revocation to the loss event digest. A failed outcome
+audit cannot undo revocation. Repeating the same request can recover that
+proof, without authorizing replacement. Assume independent, continuous
+authority storage and one trusted fixture directory. A missing authority
+fails closed. Rolling back all stores together is outside this proof. Old
+journals without a provisioned authority cannot be upgraded by guessing.

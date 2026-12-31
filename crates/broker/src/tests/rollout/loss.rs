@@ -213,3 +213,121 @@ async fn newer_stop_supersedes_prepared_resume_before_delivery() {
     let (r, _) = review(l.b.clone(), l.plan(1));
     assert_eq!(r.summary().await.unwrap()["control"], "STOP effective");
 }
+
+#[tokio::test]
+async fn revoked_generation_cannot_start_a_delayed_ticket() {
+    let mut l = lab().await;
+    let i = l.plan(1);
+    let ticket = l.ticket(&i).await;
+    let generation = l.sim.generation().unwrap();
+    assert!(matches!(
+        l.b.revoke_lost_executor(generation).await,
+        Err(Error::Refused(Decision::Denied))
+    ));
+    assert_eq!(
+        l.b.timeline().await.unwrap().last().unwrap()["kind"],
+        "revocation_rejected"
+    );
+    l.b.record_executor_loss(generation, incident())
+        .await
+        .unwrap();
+    assert!(matches!(
+        l.b.revoke_lost_executor(Digest::of(b"wrong")).await,
+        Err(Error::Refused(Decision::Denied))
+    ));
+    assert_eq!(
+        l.b.timeline().await.unwrap().last().unwrap()["result"],
+        "Denied"
+    );
+    let proof = l.b.revoke_lost_executor(generation).await.unwrap();
+    let events = l.b.timeline().await.unwrap();
+    let tail = &events[events.len() - 2..];
+    assert_eq!(tail[0]["kind"], "revocation_attempt");
+    assert_eq!(tail[1]["kind"], "executor_revoked");
+    assert_eq!(tail[1]["proof"], proof.hex());
+    assert_eq!(tail[1]["generation"], generation.hex());
+    let path = l.dir.path().join("executor.db");
+    let before = std::fs::read(&path).unwrap();
+    for _ in 0..2 {
+        let stale = ExecutionView {
+            now: 10,
+            epoch: ticket.body.epoch,
+            paused: false,
+            fence: ticket.body.fence,
+        };
+        assert!(matches!(
+            l.sim.controller.execute(&i, &ticket, stale).await,
+            Err(Veto::Evidence)
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        l.sim.controller.restart().await.unwrap();
+        assert_eq!(l.sim.controller.executions(), 0);
+    }
+    let result = l.sim.execute(&l.b, &i, &ticket).await;
+    l.denied(result, "executor_quarantined").await;
+    held(&l.b).await;
+}
+
+#[tokio::test]
+async fn revocation_recovers_lost_outcome_only_for_same_loss() {
+    let l = lab().await;
+    let generation = l.sim.generation().unwrap();
+    let i = l.plan(1);
+    l.ticket(&i).await;
+    l.b.record_executor_loss(generation, incident())
+        .await
+        .unwrap();
+    sqlx::raw_sql("CREATE TRIGGER fail_revocation BEFORE INSERT ON audit WHEN json_extract(NEW.event,'$.kind')='executor_revoked' BEGIN SELECT RAISE(ABORT,'offline'); END;")
+        .execute(&l.b.pool).await.unwrap();
+    assert!(matches!(
+        l.b.revoke_lost_executor(generation).await,
+        Err(Error::Storage)
+    ));
+    assert_eq!(
+        l.b.timeline().await.unwrap().last().unwrap()["kind"],
+        "revocation_attempt"
+    );
+    sqlx::query("DROP TRIGGER fail_revocation")
+        .execute(&l.b.pool)
+        .await
+        .unwrap();
+    let proof = l.b.revoke_lost_executor(generation).await.unwrap();
+    assert_eq!(l.b.revoke_lost_executor(generation).await.unwrap(), proof);
+    let events = l.b.timeline().await.unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["kind"] == "executor_revoked")
+            .count(),
+        1
+    );
+    held(&l.b).await;
+}
+
+#[tokio::test]
+async fn missing_authority_denies_start_and_revocation_proof() {
+    let mut l = lab().await;
+    let i = l.plan(1);
+    let ticket = l.ticket(&i).await;
+    let generation = l.sim.generation().unwrap();
+    let path = l
+        .dir
+        .path()
+        .join(format!("fixture-{}.db", generation.hex()));
+    std::fs::remove_file(&path).unwrap();
+    let result = l.sim.execute(&l.b, &i, &ticket).await;
+    l.denied(result, "evidence").await;
+    assert_eq!(l.sim.controller.executions(), 0);
+    l.b.record_executor_loss(generation, incident())
+        .await
+        .unwrap();
+    assert!(matches!(
+        l.b.revoke_lost_executor(generation).await,
+        Err(Error::Refused(Decision::Denied))
+    ));
+    let events = l.b.timeline().await.unwrap();
+    assert_eq!(events.last().unwrap()["kind"], "revocation_rejected");
+    assert_eq!(events.last().unwrap()["result"], "Denied");
+    assert!(!path.exists());
+    held(&l.b).await;
+}
