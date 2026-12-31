@@ -265,3 +265,22 @@ and record uncertainty separately. At 30 seconds from reservation, surface
 the unresolved slot and evidence IDs to the operator. Continue once per
 minute with the cadence recorded in durable audit across worker restarts.
 An incident is evidence for investigation. It grants no authority.
+
+### Service observations after executor loss
+
+In this closed model the authority database represents the simulated
+upstream service. Retain its observed revision and ledger hashes at start
+and at the health decision, separately from the executor journal. Both
+files must commit together using [SQLite attached databases](https://www.sqlite.org/lang_attach.html)
+with file-backed DELETE journals and FULL synchronization on local storage.
+A failed service write must prevent the effect. A missing generation,
+wrong verifier, absent start or incomplete terminal observation is not
+evidence of a final disposition.
+
+The fixture trusts the independent authority store, the pinned executor
+identity and the same local effect transaction. Verify the signed
+observations against that identity and the revoked generation. This
+models loss of an executor file. It does not model compromise of both
+stores, an independent service signing key or a non-atomic provider.
+Observations do not release a slot. Only a separate operator ceremony
+can close Unknown after permanent fencing.

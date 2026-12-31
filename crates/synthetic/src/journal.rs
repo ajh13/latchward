@@ -47,7 +47,12 @@ impl Journal {
         })
     }
 
-    pub async fn append(&mut self, state: &State, signer: &Ed25519KeyPair) -> Result<(), Veto> {
+    pub async fn append(
+        &mut self,
+        state: &State,
+        signer: &Ed25519KeyPair,
+        transition: Option<&Receipt>,
+    ) -> Result<(), Veto> {
         if !self.available {
             return Err(Veto::Evidence);
         }
@@ -64,7 +69,7 @@ impl Journal {
         // Cancellation or a failed commit requires verified reload before reuse.
         self.available = false;
         // Use a fresh connection to keep the attachment scoped to this
-        // append. SQLite holds the authority read lock through the effect.
+        // append. SQLite holds the authority writer lock through the effect.
         let id = generation(state.control.broker, signer.public_key().as_ref())
             .map_err(|_| Veto::Evidence)?;
         let mut db = SqliteConnection::connect_with(
@@ -76,6 +81,25 @@ impl Journal {
         .await
         .map_err(|_| Veto::Evidence)?;
         self.authority.attach(&mut db, id).await?;
+        // One local rollback-journal transaction spans the effect and
+        // service observation. WAL cannot guarantee cross-file atomicity.
+        sqlx::query("PRAGMA authority.synchronous=FULL")
+            .execute(&mut db)
+            .await
+            .map_err(|_| Veto::Evidence)?;
+        let mut tx = db
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(|_| Veto::Evidence)?;
+        for query in ["PRAGMA main.journal_mode", "PRAGMA authority.journal_mode"] {
+            let mode: String = sqlx::query_scalar(query)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|_| Veto::Evidence)?;
+            if mode != "delete" {
+                return Err(Veto::Evidence);
+            }
+        }
         let result = sqlx::query(
             "INSERT INTO main.journal SELECT ?,?,?
              WHERE EXISTS(SELECT 1 FROM authority.binding WHERE id=? AND loss IS NULL)
@@ -88,12 +112,16 @@ impl Journal {
         .bind(id.hex())
         .bind(self.sequence)
         .bind(&self.head)
-        .execute(&mut db)
+        .execute(&mut *tx)
         .await
         .map_err(|_| Veto::Evidence)?;
         if result.rows_affected() != 1 {
             return Err(Veto::Evidence);
         }
+        if let Some(receipt) = transition {
+            Authority::observe(&mut tx, id, state, receipt, signer).await?;
+        }
+        tx.commit().await.map_err(|_| Veto::Evidence)?;
         self.sequence = seq;
         self.head = signature;
         self.available = true;
