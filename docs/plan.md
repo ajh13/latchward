@@ -120,8 +120,11 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   Commit exact request bytes before send and replay them after reply loss.
 - [x] [Atomic receipt cursor](evidence/witness.md#atomic-receipt-cursor) ·
   Verify prior history, request and clock before committing the next proof.
-- [ ] Test source restart with independent pins. Integrate safe producers,
-  negotiation, delivery, lag and Red custody, then restore.
+- [x] [Source restart](evidence/witness.md#source-restart) · Replay a
+  healthy file against independent owner evidence. Keep access blocked
+  until verified catch-up in the timing model.
+- [ ] Integrate monitored delivery, autonomous scheduling, safe producers,
+  negotiation, lag and Red custody, then restore.
 
 ## Remaining v0.2 queue
 

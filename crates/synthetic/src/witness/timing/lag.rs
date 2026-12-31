@@ -15,6 +15,14 @@ pub enum Backlog {
     Blocked,
 }
 
+// Fixed-size owner evidence, independent of the source store. It
+// deliberately excludes time credit and the pending event queue.
+pub(in crate::witness) struct Continuity {
+    position: Cursor,
+    last: Option<(Digest, u32)>,
+    seen: Option<Sample>,
+    inflight: Option<Exchange>,
+}
 pub struct Lag {
     clock: Freshness,
     pending: VecDeque<(Tip, u64)>,
@@ -27,6 +35,28 @@ impl Lag {
             pending: VecDeque::new(),
             catch_up: false,
         })
+    }
+    pub(in crate::witness) fn continuity(&self) -> Continuity {
+        Continuity {
+            position: self.clock.position,
+            last: self.clock.last,
+            seen: self.clock.seen,
+            inflight: self.clock.inflight,
+        }
+    }
+    pub(in crate::witness) fn resume(pins: Verifier, evidence: Continuity) -> Result<Self, Fault> {
+        let mut lag = Self::new(pins)?;
+        lag.clock.position = evidence.position;
+        lag.clock.last = evidence.last;
+        lag.clock.inflight = evidence.inflight;
+        lag.clock.seen = evidence.seen;
+        lag.catch_up = true;
+        Ok(lag)
+    }
+    pub(in crate::witness) fn restore_pending(&mut self, tip: Tip, tick: u64) {
+        if tip.sequence > self.position().tip.sequence {
+            self.pending.push_back((tip, tick));
+        }
     }
     // Keep speculative receipt progress private until the source commits.
     pub(in crate::witness) fn staged(&self) -> Self {
