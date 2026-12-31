@@ -284,3 +284,16 @@ models loss of an executor file. It does not model compromise of both
 stores, an independent service signing key or a non-atomic provider.
 Observations do not release a slot. Only a separate operator ceremony
 can close Unknown after permanent fencing.
+
+### Reconstructing a closure request
+
+A trusted operator can request review of one held deployment by its
+intent digest. Pin the original issuer digest in the approved audit event
+so replacement never substitutes a new verifier. Compare the stored record,
+last verified phase, receipt, exact loss and revocation before consulting
+the simulated service. Commit the lookup audit first. A proposal needs
+matching start and terminal observations inside the original window,
+including the previous ledger on rollback and health evidence on commit.
+Never treat a timeout, a caller's chosen disposition, or a replacement
+baseline as proof. Bind the disposition, evidence, fence, versions, STOP
+epoch, nonce and expiry together. A proposal leaves the slot held.
