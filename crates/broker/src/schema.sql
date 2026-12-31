@@ -79,3 +79,15 @@ CREATE TABLE IF NOT EXISTS signed_history (
 );
 CREATE TRIGGER IF NOT EXISTS proof_immutable BEFORE UPDATE ON signed_history BEGIN SELECT RAISE(ABORT,'immutable'); END;
 CREATE TRIGGER IF NOT EXISTS proof_permanent BEFORE DELETE ON signed_history BEGIN SELECT RAISE(ABORT,'permanent'); END;
+
+-- SQLite REPLACE can remove conflicting rows without firing DELETE
+-- triggers. Protect the natural key and any separate SQLite row ID.
+CREATE TRIGGER IF NOT EXISTS audit_unique BEFORE INSERT ON audit
+WHEN EXISTS(SELECT 1 FROM audit WHERE seq=NEW.seq)
+BEGIN SELECT RAISE(ABORT,'duplicate'); END;
+CREATE TRIGGER IF NOT EXISTS ticket_unique BEFORE INSERT ON tickets
+WHEN EXISTS(SELECT 1 FROM tickets WHERE intent=NEW.intent OR rowid=NEW.rowid)
+BEGIN SELECT RAISE(ABORT,'duplicate'); END;
+CREATE TRIGGER IF NOT EXISTS proof_unique BEFORE INSERT ON signed_history
+WHEN EXISTS(SELECT 1 FROM signed_history WHERE (intent=NEW.intent AND phase=NEW.phase) OR rowid=NEW.rowid)
+BEGIN SELECT RAISE(ABORT,'duplicate'); END;

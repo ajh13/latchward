@@ -50,3 +50,19 @@ stream, expected cursor and outstanding request. A valid signature for
 another request cannot move this cursor. Keep the proof synthetic.
 Process isolation, clock skew, external monitoring, recovery and
 delivery retries each need separate evidence.
+
+## Replacement insert regression
+
+SQLite replacement inserts can discard a row without running the delete
+guard when recursive triggers are off. Reproduce against populated audit,
+ticket, signed history, executor journal and observation stores, including
+a conflicting row ID with a different composite key. Require refusal
+before replacement. Leave the verified audit and normal append path
+intact. These are database integrity guards against erroneous writes.
+They cannot protect against an administrator dropping triggers or
+substituting a complete file.
+
+The broker installs the guards when opening its schema. The executor
+installs both guards at its first successful journal write, including
+older fixture pairs. Until that write, an older pair has its original
+protections only. Read-only recovery does not change historical rows.

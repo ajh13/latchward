@@ -84,8 +84,8 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   discontinuity, cross-stream substitution, oversized ranges and rollback.
 - [x] [Witness commit](evidence/witness.md#witness-commit) · One pinned
   append handle, exact signed checkpoints and atomic ingress records.
-- [ ] Check the other immutable stores for replacement inserts after
-  reproducing their interaction with SQLite delete triggers on the witness.
+- [x] [Replacement insert guards](evidence/witness.md#replacement-insert-regression)
+  cover broker and synthetic evidence stores, including row ID conflicts.
 - [ ] Verify cold reopen, heartbeat freshness and independent monitoring.
 - [ ] Integrate safe producers, schema negotiation and transactional
   queue, delivery worker, lag and Red custody checks, then restore gates.
