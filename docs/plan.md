@@ -113,9 +113,9 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] [Rollout transitions](evidence/witness.md#rollout-transitions) ·
   Reject skipped phase changes and synthetic admin mutations. Withhold
   the live fence from an already recorded attempt.
-- [ ] D17 dispatch durability · A failed broker commit after handoff can
-  still leave the Approved projection. Commit the dispatch transition
-  before handoff and revalidate under the final writer lock.
+- [x] [D17 dispatch durability](evidence/witness.md#dispatch-commit-boundary)
+  commits Executing before handoff and rechecks authority under the
+  final writer lock. Exercise deferred commit failure and lost delivery.
 - [ ] Persist the exact outstanding batch and atomic receipt cursor. Integrate
   safe producers, negotiation, delivery, lag and Red custody, then restore.
 
