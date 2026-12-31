@@ -14,6 +14,7 @@ impl Broker {
             "SELECT issuer,verifier,digest,json_extract(event,'$.generation') AS generation
              FROM executor_control JOIN control USING(id) CROSS JOIN audit
              WHERE paused AND target_paused AND json_extract(event,'$.kind')='executor_lost'
+             AND seq > coalesce((SELECT max(seq) FROM audit WHERE json_extract(event,'$.kind')='executor_replaced'),0)
              ORDER BY seq DESC LIMIT 1",
         )
         .fetch_optional(db)
@@ -220,5 +221,105 @@ impl ReplacementRequest {
                 "repository":hash(&self.repository)?,"expires":self.expires});
         }
         b.append(db, event).await
+    }
+}
+
+use crate::deployment::Simulation;
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+use latchward_synthetic::Controller;
+
+/// Fresh synthetic identities have no authority until the binding commits.
+/// Keep the proposal and snapshot immutable for the entire review.
+pub struct Candidate {
+    request: ReplacementRequest,
+    snapshot: Snapshot,
+    issuer: Ed25519KeyPair,
+    signer: Ed25519KeyPair,
+}
+
+impl Candidate {
+    pub async fn propose(b: &Broker, snapshot: Snapshot) -> Result<Self> {
+        let signer = Ed25519KeyPair::generate().map_err(|_| Error::Input)?;
+        let issuer = Ed25519KeyPair::generate().map_err(|_| Error::Input)?;
+        let next = latchward_synthetic::generation(
+            Digest::of(issuer.public_key().as_ref()),
+            signer.public_key().as_ref(),
+        )?;
+        let request = b.replacement_request(next, &snapshot).await?;
+        Ok(Self {
+            request,
+            snapshot,
+            issuer,
+            signer,
+        })
+    }
+
+    pub fn request(&self) -> &ReplacementRequest {
+        &self.request
+    }
+
+    pub async fn install(self, b: &Broker, path: &Path) -> Result<Simulation> {
+        let a = &self.request;
+        let mut tx = b.begin().await?;
+        if a.status(b,&mut tx).await?!=Decision::Approved || sqlx::query_scalar::<_,bool>(
+            "SELECT EXISTS(SELECT 1 FROM audit WHERE json_extract(event,'$.kind')='replacement_reserved'
+             AND json_extract(event,'$.request')=?)"
+        ).bind(a.digest()?.hex()).fetch_one(&mut *tx).await? {
+            return a.reject(b,tx).await;
+        }
+        // Spend before accessing the independent authority or new journal.
+        a.event(b, &mut tx, "replacement_reserved", Decision::Pending)
+            .await?;
+        tx.commit().await?;
+        let mut tx = b.begin().await?;
+        if a.status(b, &mut tx).await? != Decision::Approved
+            || b.authority.proof(a.lost.generation, a.lost.loss).await.ok() != Some(a.proof)
+        {
+            return a.reject(b, tx).await;
+        }
+        let epoch = a.epoch.checked_add(1).ok_or(Error::Input)?;
+        let broker = self.issuer.public_key().as_ref().to_vec();
+        let Ok(controller) = Controller::initialize(
+            self.snapshot,
+            broker.clone(),
+            path,
+            self.signer,
+            b.authority.clone(),
+            Some(epoch),
+        )
+        .await
+        else {
+            return a.reject(b, tx).await;
+        };
+        let verifier = controller.verifier();
+        if b.now() >= a.expires
+            || latchward_synthetic::generation(Digest::of(&broker), &verifier)? != a.successor
+        {
+            return a.reject(b, tx).await;
+        }
+        sqlx::query("UPDATE executor_control SET issuer=?,verifier=?,target_paused=1,acknowledged=0,receipt=NULL WHERE id=1")
+            .bind(Digest::of(&broker).hex()).bind(&verifier).execute(&mut *tx).await?;
+        sqlx::query("UPDATE control SET epoch=?,paused=1")
+            .bind(epoch)
+            .execute(&mut *tx)
+            .await?;
+        b.append(&mut tx,json!({"kind":"executor_replaced","result":"Allow","request":a.digest()?,
+            "generation":a.lost.generation,"successor":a.successor,"loss":a.lost.loss,"proof":a.proof,
+            "epoch":epoch,"at":b.now(),"policy":b.policy.revision})).await?;
+        tx.commit().await?;
+        Ok(Simulation {
+            controller,
+            issuer: self.issuer,
+            verifier,
+        })
+    }
+}
+
+impl ReplacementRequest {
+    async fn reject(&self, b: &Broker, mut tx: Transaction<'static, Sqlite>) -> Result<Simulation> {
+        self.event(b, &mut tx, "replacement_rejected", Decision::Denied)
+            .await?;
+        tx.commit().await?;
+        Err(Error::Refused(Decision::Denied))
     }
 }

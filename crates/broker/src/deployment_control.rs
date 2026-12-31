@@ -30,14 +30,30 @@ fn verified(body: EpochFence, key: &[u8], signature: &[u8]) -> Result<bool> {
 }
 
 impl Broker {
-    // There is only one generation in this fixture. Never allow a fresh
-    // binding or trust a returning generation after a recorded loss.
+    // A restored control row may predate the verified audit suffix.
+    // Require the latest transition to agree with both local pins.
     async fn executor_lost(db: &mut Db) -> Result<bool> {
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM audit WHERE json_extract(event,'$.kind')='executor_lost')",
+        let transition: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT json_extract(event,'$.kind'),json_extract(event,'$.successor')
+             FROM audit WHERE json_extract(event,'$.kind') IN ('executor_lost','executor_replaced')
+             ORDER BY seq DESC LIMIT 1",
         )
-        .fetch_one(db)
-        .await?)
+        .fetch_optional(&mut *db)
+        .await?;
+        let Some((kind, next)) = transition else {
+            return Ok(false);
+        };
+        if kind != "executor_replaced" {
+            return Ok(true);
+        }
+        let pins: Option<(String, Vec<u8>)> =
+            sqlx::query_as("SELECT issuer,verifier FROM executor_control")
+                .fetch_optional(db)
+                .await?;
+        let Some((issuer, key)) = pins else {
+            return Ok(true);
+        };
+        Ok(Some(generation(Digest::parse(&issuer)?, &key)?.hex()) != next)
     }
 
     pub(super) async fn executor_tx(
@@ -188,6 +204,28 @@ impl Simulation {
         )
     }
 
+    pub(super) async fn bound_tx(
+        &self,
+        b: &Broker,
+        i: Option<&Intent>,
+    ) -> Result<Transaction<'static, Sqlite>> {
+        let mut tx = b.executor_tx(i).await?;
+        let current: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM executor_control WHERE issuer=? AND verifier=?)",
+        )
+        .bind(Digest::of(self.issuer.public_key().as_ref()).hex())
+        .bind(self.controller.verifier())
+        .fetch_one(&mut *tx)
+        .await?;
+        if !current {
+            b.event(&mut tx, i, "generation_rejected", Decision::Denied)
+                .await?;
+            tx.commit().await?;
+            return Err(Error::Refused(Decision::Denied));
+        }
+        Ok(tx)
+    }
+
     /// Fixture delivery step. Loss of either commit never opens the broker.
     pub async fn sync_control(&mut self, b: &Broker) -> Result<()> {
         let pending = self.prepare_control(b).await?;
@@ -195,7 +233,7 @@ impl Simulation {
     }
 
     pub(super) async fn prepare_control(&self, b: &Broker) -> Result<Handoff> {
-        let mut tx = b.executor_tx(None).await?;
+        let mut tx = self.bound_tx(b, None).await?;
         let (epoch, paused, key): (u32, bool, Vec<u8>) = sqlx::query_as(
             "SELECT epoch,target_paused,verifier FROM control JOIN executor_control USING(id)",
         )
@@ -228,7 +266,7 @@ impl Simulation {
         let EpochFence { epoch, paused, .. } = body;
         // Audit and signing are complete. Serialize the bounded local fence
         // with loss and STOP through ack commit. Never hold this across RPC.
-        let mut tx = b.executor_tx(None).await?;
+        let mut tx = self.bound_tx(b, None).await?;
         let current: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM control JOIN executor_control USING(id)
              WHERE epoch=? AND target_paused=? AND issuer=? AND verifier=?)",

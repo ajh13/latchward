@@ -6,7 +6,7 @@ use latchward_synthetic::{Controller, Snapshot};
 pub struct Simulation {
     pub controller: Controller,
     pub(super) issuer: Ed25519KeyPair,
-    verifier: Vec<u8>,
+    pub(super) verifier: Vec<u8>,
 }
 impl Simulation {
     pub async fn new(b: &Broker, snapshot: Snapshot, path: &Path) -> Result<Self> {
@@ -167,7 +167,7 @@ impl Simulation {
         b.phase(i, Phase::Executing).await?;
         // Hold the serialized control view through the bounded local journal commit.
         // Lock order is broker then executor. No network access.
-        let mut tx = b.executor_tx(Some(i)).await?;
+        let mut tx = self.bound_tx(b, Some(i)).await?;
         let id = i.digest()?.hex();
         let (paused, epoch): (bool, u32) = sqlx::query_as("SELECT paused,epoch FROM control")
             .fetch_one(&mut *tx)
@@ -234,7 +234,7 @@ impl Simulation {
     ) -> Result<Phase> {
         let id = i.digest()?;
         b.phase(i, Phase::Verifying).await?;
-        let tx = b.executor_tx(Some(i)).await?;
+        let tx = self.bound_tx(b, Some(i)).await?;
         let outcome = self
             .controller
             .verify_health(id, b.now(), healthy, rollback)
@@ -248,7 +248,7 @@ impl Simulation {
     pub async fn reconcile(&self, b: &Broker, i: &Intent) -> Result<Phase> {
         let id = i.digest()?;
         b.phase(i, Phase::Unknown).await?;
-        let tx = b.executor_tx(Some(i)).await?;
+        let tx = self.bound_tx(b, Some(i)).await?;
         let receipt = self.controller.receipt(id);
         let observed = self.controller.observed();
         tx.commit().await?;
@@ -335,7 +335,7 @@ impl Broker {
     pub(super) async fn accept(&self, i: &Intent, r: &Signed<Receipt>) -> Result<Phase> {
         let id = i.digest()?;
         let mut tx = self.executor_tx(Some(i)).await?;
-        let row:Option<(i64,Vec<u8>,String)>=sqlx::query_as("SELECT a.fence,r.verifier,r.phase FROM admissions a JOIN rollouts r ON a.intent=r.intent WHERE a.intent=? AND a.active=1").bind(id.hex()).fetch_optional(&mut *tx).await?;
+        let row:Option<(i64,Vec<u8>,String)>=sqlx::query_as("SELECT a.fence,r.verifier,r.phase FROM admissions a JOIN rollouts r ON a.intent=r.intent JOIN executor_control e ON e.verifier=r.verifier WHERE a.intent=? AND a.active=1").bind(id.hex()).fetch_optional(&mut *tx).await?;
         let Some((fence, key, prior)) = row else {
             tx.rollback().await?;
             return self.veto(i, Veto::Replay).await;
@@ -471,7 +471,7 @@ impl Simulation {
         // Audit the lookup before executor access. This pending event cannot
         // change rollouts.phase, including on replay of a terminal seal.
         b.phase(i, Phase::Unknown).await?;
-        let mut tx = b.executor_tx(Some(i)).await?;
+        let mut tx = self.bound_tx(b, Some(i)).await?;
         let row = sqlx::query(
             "SELECT a.fence,r.phase,e.acknowledged,e.issuer FROM admissions a
              JOIN rollouts r ON r.intent=a.intent JOIN executor_control e ON e.verifier=r.verifier
