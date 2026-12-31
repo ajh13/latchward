@@ -66,3 +66,28 @@ The broker installs the guards when opening its schema. The executor
 installs both guards at its first successful journal write, including
 older fixture pairs. Until that write, an older pair has its original
 protections only. Read-only recovery does not change historical rows.
+
+## Cold reopen
+
+An intact final receipt can hide a missing earlier batch. The fixture
+owner must independently retain the verifier and exact checkpoint,
+including heartbeat number. Recover a healthy, exclusively held witness
+by replaying from genesis, never by trusting the last database row.
+Even a provisioned empty store belongs to a single identity. Exercise
+replacement inserts against that pin as well as the event rows.
+
+Keep a rejected open outside the suspect file. Return no append handle
+and report a bounded fault to the fixture owner's independent incident
+sink. A missing or stale external pin blocks reopening even if the file
+looks newer. This path cannot restore a backup, leave quarantine, or
+decide which side of a fork to trust.
+
+[Reopen cases](../../crates/broker/src/tests/witness/reopen.rs) cover
+a changed guard, missing prefix or tail, altered indexes, missing or
+retimed ingress, a stale or conflicting checkpoint and an exact lost
+reply. The fixture pins its initial SQLite schema. Older unpinned
+fixtures cannot be reopened through this path. The test replaces the
+handle in process and retains the independent verifier in memory.
+It checks contiguous ingress positions and every accepted append.
+Failed and duplicate attempts have no signed commitment here. Their
+independent transport history still needs the monitor.

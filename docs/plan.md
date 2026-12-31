@@ -86,7 +86,10 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   append handle, exact signed checkpoints and atomic ingress records.
 - [x] [Replacement insert guards](evidence/witness.md#replacement-insert-regression)
   cover broker and synthetic evidence stores, including row ID conflicts.
-- [ ] Verify cold reopen, heartbeat freshness and independent monitoring.
+- [x] [Cold reopen](evidence/witness.md#cold-reopen) · Replay the entire
+  signed prefix against an independently retained identity and head.
+- [ ] Verify heartbeat freshness and independent monitoring, including
+  custody of failed and duplicate transport attempts.
 - [ ] Integrate safe producers, schema negotiation and transactional
   queue, delivery worker, lag and Red custody checks, then restore gates.
 

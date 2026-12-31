@@ -16,3 +16,12 @@ BEGIN SELECT RAISE(ABORT,'duplicate'); END;
 CREATE TRIGGER ingress_unique BEFORE INSERT ON ingress
 WHEN EXISTS(SELECT 1 FROM ingress WHERE seq=NEW.seq)
 BEGIN SELECT RAISE(ABORT,'duplicate'); END;
+CREATE TABLE provision(
+    slot INTEGER PRIMARY KEY CHECK(slot=1), identity BLOB NOT NULL
+);
+CREATE TRIGGER provision_immutable BEFORE UPDATE ON provision BEGIN SELECT RAISE(ABORT,'immutable'); END;
+CREATE TRIGGER provision_permanent BEFORE DELETE ON provision BEGIN SELECT RAISE(ABORT,'permanent'); END;
+CREATE TRIGGER provision_unique BEFORE INSERT ON provision
+WHEN EXISTS(SELECT 1 FROM provision)
+BEGIN SELECT RAISE(ABORT,'duplicate'); END;
+CREATE UNIQUE INDEX one_append ON ingress(batch) WHERE result='Appended';
