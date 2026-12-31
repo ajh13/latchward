@@ -66,6 +66,10 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] [Scoped intent and permit requests](evidence/effect-closure.md#schema-2-binding)
   preserve original bindings, all paths and each argument in one set.
   Equality does not authorize admission.
+- [x] [Grant and task containment](evidence/effect-closure.md#grant-and-task-containment)
+  checks proposed rights against a single parent, without installing it.
+- [x] [Unsupported operations](evidence/effect-closure.md#unsupported-downstream-execution)
+  stay disabled in scoped diagnostics even with permissive Cedar rules.
 - [x] [Scoped Cedar diagnostics](evidence/effect-closure.md#scoped-policy-diagnostics)
   check every input with audited results, separate from the legacy bundle.
 - [ ] Decide [first catalog authority](decisions/0020-first-catalog.md).

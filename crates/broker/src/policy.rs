@@ -1,7 +1,9 @@
+mod containment;
 use super::{Decision, Error, Result};
 use cedar_policy::{
     Authorizer, Context, Entities, EntityUid, PolicySet, Request, Schema, ValidationMode, Validator,
 };
+pub use containment::{GrantScope, Right, TaskScope};
 use latchward_core::Intent;
 use serde_json::json;
 
@@ -92,9 +94,45 @@ impl Policy {
 use super::Broker;
 use latchward_core::{
     Digest,
-    closure::{Action, scoped::ScopedIntent},
+    closure::{Action, DataFlow, Flow, Graph, scoped::ScopedIntent},
     hash,
 };
+
+#[derive(Clone, Copy, serde::Serialize)]
+enum Unsupported {
+    SelfDeploy,
+    AdditionalOperation,
+    Trigger,
+    SecondaryDataFlow,
+}
+
+fn unsupported(graph: &Graph) -> Option<Unsupported> {
+    if graph.requires_self_deploy() {
+        return Some(Unsupported::SelfDeploy);
+    }
+    // Each fixture adapter owns exactly one typed operation. Mapping
+    // visits and reads are dependencies, not additional effect handlers.
+    if graph
+        .operations()
+        .filter(|n| matches!(n.key.action, Action::Operation(_)))
+        .count()
+        != 1
+    {
+        return Some(Unsupported::AdditionalOperation);
+    }
+    for link in graph
+        .nodes()
+        .iter()
+        .flat_map(|n| n.rules.outbound.iter().flatten())
+    {
+        match link.flow {
+            Flow::Control(_) => return Some(Unsupported::Trigger),
+            Flow::Data(DataFlow::Read) | Flow::Alias | Flow::Dependency | Flow::Member => {}
+            Flow::Data(_) => return Some(Unsupported::SecondaryDataFlow),
+        }
+    }
+    None
+}
 
 /// Distinct bundle and schema. Legacy Policy cannot authorize a scoped request.
 pub struct ScopedPolicy {
@@ -111,10 +149,15 @@ impl ScopedPolicy {
         self.digest
     }
 
-    fn evaluate(&self, i: &ScopedIntent, standing: bool) -> Result<(Decision, usize)> {
+    fn evaluate(
+        &self,
+        i: &ScopedIntent,
+        standing: bool,
+    ) -> Result<(Decision, usize, Option<Unsupported>)> {
         let t = i.task();
+        let capability = unsupported(i.envelope().graph());
         if t.policy_version != self.policy.revision {
-            return Ok((Decision::Stale, 0));
+            return Ok((Decision::Stale, 0, capability));
         }
         let standing = standing && i.lane() == latchward_core::Lane::Green;
         let mut checked = 0;
@@ -158,24 +201,59 @@ impl ScopedPolicy {
         if checked == 0 {
             result = Decision::PolicyError
         }
-        Ok((result, checked))
+        if capability.is_some() && matches!(result, Decision::Allow | Decision::Pending) {
+            result = Decision::Disabled;
+        }
+        Ok((result, checked, capability))
     }
 
     /// Local diagnostic, not admission. Never request standing execution.
     pub async fn inspect(&self, broker: &Broker, i: &ScopedIntent) -> Result<Decision> {
-        let (decision, checked) = self.evaluate(i, false)?;
+        self.diagnostic(broker, i, None).await
+    }
+    /// Compare one proposed task restriction against exactly one parent.
+    /// Neither scope is live authority. A match still requires review.
+    pub async fn inspect_scope(
+        &self,
+        broker: &Broker,
+        i: &ScopedIntent,
+        grant: &GrantScope,
+        task: &TaskScope,
+    ) -> Result<Decision> {
+        self.diagnostic(broker, i, Some((grant, task))).await
+    }
+    async fn diagnostic(
+        &self,
+        broker: &Broker,
+        i: &ScopedIntent,
+        scope: Option<(&GrantScope, &TaskScope)>,
+    ) -> Result<Decision> {
+        let (mut decision, checked, capability) = self.evaluate(i, false)?;
         let mut tx = broker.begin().await?;
         let epoch: u32 = sqlx::query_scalar("SELECT epoch FROM control")
             .fetch_one(&mut *tx)
             .await?;
-        broker.append(&mut tx,json!({
+        let mut event = json!({
             "kind":"scoped_policy_check","at":broker.now(),"result":format!("{decision:?}"),
             "epoch":epoch,"intent":i.digest()?,"version":i.task().grant_version,
             "policy":self.policy.revision,"bundle":self.digest,"checked":checked,
             "catalog_version":i.envelope().catalog_version(),"catalog":i.envelope().catalog_digest(),
             "graph":hash(i.envelope().graph())?,"schema":2,"lane":i.lane(),
-            "unmodeled":i.envelope().unmodeled(),
-        })).await?;
+            "unmodeled":i.envelope().unmodeled(),"unsupported":capability,
+        });
+        if let Some((parent, task)) = scope {
+            let comparison = task.compare(parent, i, self.digest, broker.now())?;
+            if comparison != Decision::Pending
+                && matches!(decision, Decision::Disabled | Decision::Pending)
+            {
+                decision = comparison;
+            }
+            event["kind"] = json!("scoped_authority_check");
+            event["result"] = json!(format!("{decision:?}"));
+            event["grant_scope"] = json!(parent.digest()?);
+            event["task_scope"] = json!(task.digest()?);
+        }
+        broker.append(&mut tx, event).await?;
         tx.commit().await?;
         Ok(decision)
     }
