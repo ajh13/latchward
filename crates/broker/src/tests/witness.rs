@@ -190,3 +190,4 @@ async fn custody_and_ingress_commit_before_receipt() {
     assert_eq!(d.cursor().tip, c.cursor().tip);
     assert_eq!(d.cursor().number, 2);
 }
+mod reopen;

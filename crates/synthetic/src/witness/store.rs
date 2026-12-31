@@ -9,6 +9,7 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteSynchronous},
 };
 use std::path::Path;
+mod reopen;
 
 impl From<sqlx::Error> for Fault {
     fn from(_: sqlx::Error) -> Self {
@@ -56,11 +57,21 @@ pub struct Verifier {
     stream: Stream,
     witness: Digest,
     public: Vec<u8>,
+    schema: Digest,
 }
 impl Verifier {
     /// Verify the exact outstanding request as well as the signature.
     /// The caller still checks time bounds and commits the cursor.
     pub fn verify(&self, prior: Cursor, request: &[u8], proof: &[u8]) -> Result<Verified, Fault> {
+        self.checked(prior, request, proof)
+            .map(|(verified, _)| verified)
+    }
+    fn checked(
+        &self,
+        prior: Cursor,
+        request: &[u8],
+        proof: &[u8],
+    ) -> Result<(Verified, Manifest), Fault> {
         let expected = Batch::decode(request, self.stream, prior)?.manifest();
         if proof.len() > super::MAX_EVENT_BYTES {
             return Err(Fault::Size);
@@ -80,14 +91,17 @@ impl Verifier {
         UnparsedPublicKey::new(&ED25519, &self.public)
             .verify(&body.message()?, &receipt.signature)
             .map_err(|_| Fault::Signature)?;
-        Ok(Verified {
-            cursor: Cursor {
-                number: body.number,
-                tip: expected.through,
-                checkpoint: Digest::of(proof),
+        Ok((
+            Verified {
+                cursor: Cursor {
+                    number: body.number,
+                    tip: expected.through,
+                    checkpoint: Digest::of(proof),
+                },
+                at: body.at,
             },
-            at: body.at,
-        })
+            expected,
+        ))
     }
 }
 
@@ -108,11 +122,6 @@ impl AppendOnly {
         clock: impl Fn() -> u32 + Send + Sync + 'static,
     ) -> Result<(Self, Verifier), Fault> {
         let cursor = Cursor::genesis(stream)?;
-        let pins = Verifier {
-            stream,
-            witness,
-            public: signer.public_key().as_ref().to_vec(),
-        };
         let pool = SqlitePool::connect_with(
             SqliteConnectOptions::new()
                 .filename(path)
@@ -122,6 +131,16 @@ impl AppendOnly {
         .await?;
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::raw_sql(include_str!("store.sql"))
+            .execute(&mut *tx)
+            .await?;
+        let pins = Verifier {
+            stream,
+            witness,
+            public: signer.public_key().as_ref().to_vec(),
+            schema: reopen::schema(&mut tx).await?,
+        };
+        sqlx::query("INSERT INTO provision VALUES(1,?)")
+            .bind(pins.identity()?.bytes().as_slice())
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
