@@ -193,6 +193,7 @@ async fn custody_and_ingress_commit_before_receipt() {
     assert_eq!(d.cursor().number, 2);
 }
 mod history;
+mod lag;
 mod monitor;
 mod reopen;
 mod timing;
