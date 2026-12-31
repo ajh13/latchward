@@ -35,12 +35,13 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] **Attested closure** · [Passkey tests](../crates/broker/src/tests/rollout/closure.rs)
   cover fresh consent, revoked authority, rechecks, replay and atomic
   release of one exact reservation after permanent executor loss.
-- [ ] **Incident visibility** · Show the held slot, age and evidence in
-  private review and verify the repeat-review interlock.
+- [x] **Incident visibility and repeat review** · [Tests](../crates/broker/src/tests/rollout/repeat.rs)
+  cover held standing requests, stale passkey challenges and consent,
+  nonce reuse and incomplete reservation history.
 
 ## Remaining v0.2 queue
 
-1. [D17](decisions/0017-stop-reconciliation.md) review UI and repeat-review interlock. Verify signed history,
+1. [D17](decisions/0017-stop-reconciliation.md) Verify signed history,
    crash boundaries and stale restore behavior before marking complete.
 2. [D18](decisions/0018-effect-closure.md) synthetic effect closure,
    permits and schema migration. Coordinate the rollback floor with D19.

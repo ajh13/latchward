@@ -90,6 +90,7 @@ impl Broker {
                             .fetch_one(&mut *db)
                             .await?;
                     data["recovery"] = json!(Digest::of(&body));
+                    data["reservation_nonce"] = json!(hash(&i.binding().nonce)?);
                     // Historical verification must survive generation replacement.
                     data["issuer"] = json!(
                         sqlx::query_scalar::<_, String>("SELECT issuer FROM executor_control")
