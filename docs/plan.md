@@ -58,7 +58,9 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   [Resolver assumptions](evidence/effect-closure.md) require trusted facts.
 - [x] [Catalog identity and aliases](evidence/effect-closure.md#alias-and-identity-boundary)
   bind complete mappings, preserve arguments and count alias edges.
-- [ ] Typed root diff, unchanged dependencies and finite Red envelopes.
+- [x] [Typed root and mandatory dependencies](../crates/core/tests/properties/seed.rs)
+  include previous and desired access, disruption and environment floors.
+- [ ] Finite Red envelopes and review bounds.
 - [ ] Reviewed catalog publication, scoped grants, policy, review and
   atomic permits. Recheck the full binding at admission and dispatch.
 - [ ] Schema 2 cutover, executor enforcement and witnessed recovery.

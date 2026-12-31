@@ -237,6 +237,9 @@ pub fn classify(tier: Tier, verb: Verb, effects: &Effects) -> Lane {
         _ if tier == Tier::Restricted => Lane::Yellow,
         _ => Lane::Green,
     };
+    effect_floor(floor, effects)
+}
+fn effect_floor(floor: Lane, effects: &Effects) -> Lane {
     effects.iter().fold(floor, |lane, e| {
         lane.max(match e {
             Effect::Read | Effect::Image => Lane::Green,

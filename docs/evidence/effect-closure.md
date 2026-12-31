@@ -35,3 +35,19 @@ pinning remain separate obligations.
 Check the reverse case too. If the alias is control-plane sensitive,
 resolving it to an ordinary service cannot remove a self-deploy
 obligation. Search all visits for that obligation, including mappings.
+
+## Root and dependency binding
+
+Recompute the root from the typed operation. An image-only diff still
+depends on the environment, source, both revision digests and every
+access-bearing resource in the running and proposed configurations.
+A catalog author cannot relabel a deployment as a dependency, drop an
+unchanged mount, or present an interruption as harmless. Require exact
+direct edges and typed dependency effects even when a resource is
+reachable on some other path. A containing environment raises the
+service floor. Dependency access does not issue another tool verb.
+
+Exercise missing and changed dependencies independently. Keep the
+argument digest separate from the destination through aliases and
+bind the exact operation as the root input. This resolver does not
+issue permits, grant access or change schema-1 execution.

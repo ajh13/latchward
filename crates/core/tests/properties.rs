@@ -225,3 +225,6 @@ fn typed_approval_bindings() {
     let value = serde_json::to_value(&initial).unwrap();
     assert_eq!(value["plan_hash"], hash(initial.operation()).unwrap().hex());
 }
+
+#[path = "properties/seed.rs"]
+mod seed;
