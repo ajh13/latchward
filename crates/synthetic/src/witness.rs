@@ -1,5 +1,6 @@
 //! D19 synthetic custody protocol. Broker and witness must accept the
 //! exact same canonical event bytes before committing a row.
+pub mod batch;
 use latchward_core::{Digest, canonical};
 use serde::{Deserialize, Serialize};
 
@@ -8,6 +9,8 @@ pub const MAX_EVENT_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Fault {
+    Chain,
+    Scope,
     Size,
     Schema,
     Encoding,
