@@ -1,0 +1,201 @@
+# Synthetic witness evidence
+
+## Event boundary
+
+[D19](../decisions/0019-audit-custody.md) requires an allowlisted event
+before sealing an audit row. A valid hash chain can carry a leaked input
+or an event a witness cannot read. Test the same strict decoder at both
+boundaries, including duplicate fields, alternate encodings and unsupported
+versions. Never repair stored bytes or skip an unsafe event.
+
+Keep event format version separate from intent schema floor. Include
+the catalog, resolver, graph and invalidation state, or a bounded reason
+why there was no resolution. An admission permitting access requires
+the resolved binding and principal, task and grant evidence.
+
+The wire model permits fixed codes, counters and opaque references only.
+Fixture IDs stand for independent opaque identifiers. A decoder cannot
+tell whether a producer supplied a guessable hash in a fixed-width field.
+Actual producers must use an independent opaque ID mapping. Never forward
+the legacy JSON or drop its fields silently. Broker integration, producer
+provenance, activation, backlog handling and custody remain open.
+
+## Batch boundary
+
+The sender must persist the exact canonical batch. The decoder checks the
+independently pinned stream and prior checkpoint, every row including
+its predecessor, and the claimed terminal position. A recomputed outer
+digest cannot rescue a broken middle link. The first row must immediately
+follow the last committed sequence. Owner, source, stream ID and generation
+are part of the chain domain. Count all encoded bytes, including framing.
+Reject the whole batch on overflow. Never truncate the proposed range.
+
+An empty batch is a heartbeat, bound to a challenge and the same position.
+It can advance a checkpoint only. The broker still needs to prove that
+its own pending queue is empty before treating this as catch-up.
+The versioned range uses checked counters. Exhaustion is an error.
+
+## Witness commit
+
+Give the delivery worker a handle for one stream with exactly one
+operation, submitting canonical bytes. Keep signing, database access
+and the clock behind that handle. Commit each complete batch and its
+signed checkpoint with a witness-side ingress entry before returning
+the receipt. Rejecting a batch records a bounded fault without echoing
+untrusted input. A lost reply permits replay of only the exact bytes.
+Returning the old receipt must not advance time or the chain.
+
+Verify a receipt against independently pinned witness identity, verifier,
+stream, expected cursor and outstanding request. A valid signature for
+another request cannot move this cursor. Keep the proof synthetic.
+Process isolation, clock skew, external monitoring, recovery and
+delivery retries each need separate evidence.
+
+## Replacement insert regression
+
+SQLite replacement inserts can discard a row without running the delete
+guard when recursive triggers are off. Reproduce against populated audit,
+ticket, signed history, executor journal and observation stores, including
+a conflicting row ID with a different composite key. Require refusal
+before replacement. Leave the verified audit and normal append path
+intact. These are database integrity guards against erroneous writes.
+They cannot protect against an administrator dropping triggers or
+substituting a complete file.
+
+The broker installs the guards when opening its schema. The executor
+installs both guards at its first successful journal write, including
+older fixture pairs. Until that write, an older pair has its original
+protections only. Read-only recovery does not change historical rows.
+
+## Cold reopen
+
+An intact final receipt can hide a missing earlier batch. The fixture
+owner must independently retain the verifier and exact checkpoint,
+including heartbeat number. Recover a healthy, exclusively held witness
+by replaying from genesis, never by trusting the last database row.
+Even a provisioned empty store belongs to a single identity. Exercise
+replacement inserts against that pin as well as the event rows.
+
+Keep a rejected open outside the suspect file. Return no append handle
+and report a bounded fault to the fixture owner's independent incident
+sink. A missing or stale external pin blocks reopening even if the file
+looks newer. This path cannot restore a backup, leave quarantine, or
+decide which side of a fork to trust.
+
+[Reopen cases](../../crates/broker/src/tests/witness/reopen.rs) cover
+a changed guard, missing prefix or tail, altered indexes, missing or
+retimed ingress, a stale or conflicting checkpoint and an exact lost
+reply. The fixture pins its initial SQLite schema. Older unpinned
+fixtures cannot be reopened through this path. The test replaces the
+handle in process and retains the independent verifier in memory.
+It checks contiguous ingress positions and every accepted append.
+Failed and duplicate attempts have no signed commitment here. Their
+independent transport history still needs the monitor.
+
+## Independent checkpoint comparison
+
+Two signed heartbeats can have identical owner, stream, event head,
+challenge and checkpoint number yet disagree on witness time. Give
+the fixture monitor its own read-only feed from the original witness
+and its own cursor. Keep both outside the worker. Compare the exact
+receipt reported as relied on against the independent copy and verify
+the signature, request and succession. Pin the last matched checkpoint.
+
+Run this comparison on a **reported confirmation**. A lost reply
+before confirmation remains outstanding. Missing evidence for a claimed
+confirmation, conflicting bytes or invalid succession require an alert
+and sticky quarantine. An exact duplicate of the last confirmation
+must not refresh health. Preserve the last good head for investigation.
+
+[Monitor cases](../../crates/broker/src/tests/witness/monitor.rs) read
+the current and previously pinned receipt in one snapshot. Recheck the
+last match even when the broker is silent. This detects a missing or
+conflicting retained checkpoint. Older prefix damage still requires the
+full replay. The monitor retains the matched bytes, alert and conflict
+digests in memory for this fixture. It has no reset or release operation.
+
+The harness supplies the reported confirmation. Capturing the actual
+broker cursor commit, independent notification, freshness and broker
+enforcement remain open. A matching pair alone cannot authorize dispatch.
+
+## Monitor transport history
+
+The last signed receipt alone cannot show a lost reply, downtime or
+a retry. Keep the monitor's transport history in a separate SQLite
+file, outside the broker and witness. Hash each position, previous
+commitment and typed record under the provisioned witness identity.
+The fixture owner retains the expected head separately.
+
+Persist the attempt before sending. After a failure keep the same batch
+pending. A confirmed checkpoint requires the matching open attempt and
+the independent comparison. A repeat confirmation of the last match
+never advances the witness cursor. Record alerts separately from the
+replicated security stream. Avoid raw request bytes, error strings and
+unverified receipts. Test missing earlier attempts with a valid tail.
+
+A monitor storage error or interrupted recording can leave uncertainty
+about the last commit. Stop issuing acknowledgements, report the gap
+outside the failed log and retain the last confirmed history pin.
+
+[Transport cases](../../crates/broker/src/tests/witness/history.rs)
+exercise the recording handle with a new fixture before first delivery.
+The owner must keep both provisioning and the independent head outside
+the worker. A contiguous position check and the expected last link
+guard each append. A failed or cancelled write blocks this handle. A
+failure to record returns an explicit outage to the owner. The tests
+retain the independent pin in memory. Outage notification, attempt timing
+and writable recovery still need evidence. No broker gate consumes
+the cursor yet. Position zero has no signed checkpoint.
+
+The fixture owner must withhold the sole append handle until provisioning
+finishes. Refuse a new monitor log if witness ingress or custody already
+exists. Preserve existing witness evidence for investigation.
+
+## Monitor replay
+
+Losing an alarm between runs must never reset the stream. Open the
+transport file read-only. Start at the independently pinned verifier
+and require the exact separately retained head, including its position.
+Check all records, links, checkpoint signatures and attempt transitions.
+Recover a pending identity or a recorded alert as evidence. Preserve
+the difference between an interrupted send and a known transport
+failure. Neither implies a successful delivery.
+
+This is an investigation boundary. It must work with the witness
+unavailable and must never grant a write handle, clear an external
+outage, renew freshness or release quarantine. A missing independent
+pin or a possible lost tail requires separate recovery authority.
+
+[Replay tests](../../crates/broker/src/tests/witness/history/replay.rs)
+cover a missing witness, equivocation commitments, a different verifier,
+a same-length fork, stale head and interior damage. Verify signed
+checkpoint succession and the exact history commitment offline. The
+request digest paired with a receipt is protected by that commitment.
+Rechecking full original event bytes requires the source or witness
+copy. Never infer a clean outage history from the readable prefix.
+
+## Checkpoint time
+
+A duplicate can be authentic and hours old. The broker must pin a
+single outstanding canonical request and remember its first send time.
+Use trusted fixture samples with wall and monotonic seconds. A first
+transmission bounds a fresh challenge between send and verification.
+Require at most five seconds of absolute skew at **both** endpoints,
+including elapsed round-trip uncertainty. A backwards sample, broken
+receipt succession or impossible interval latches an integrity fault.
+
+For a repeat transmission the signing instant is ambiguous. Check that
+the signed time is possible over the original exchange, require
+nondecreasing witness time and verify the exact outstanding receipt.
+Give retries and duplicate confirmations no new freshness credit.
+The worker needs a new challenge. A verified time sample ages from the
+earliest possible instant with monotonic elapsed time. Never move the
+upper estimate of witness time backwards.
+
+[Timing tests](../../crates/broker/src/tests/witness/timing.rs) cover
+the inclusive five-second tolerance, uncertainty, delayed retries,
+changed requests, a due heartbeat at 900 seconds and stale proof at
+3,600. This clock starts at initial provisioning. The fixture supplies
+continuous elapsed seconds or signals loss of continuity. A detected
+fault remains latched. Restart catch-up, atomic persistence, independent
+alerts, pending-age accounting and enforcement are still separate.

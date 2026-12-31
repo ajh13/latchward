@@ -104,6 +104,19 @@ impl Journal {
                 return Err(Veto::Evidence);
             }
         }
+        // Install at the first write, including on older fixture pairs.
+        // REPLACE need not run DELETE triggers. Keep recovery reads pure.
+        sqlx::raw_sql(
+            "CREATE TRIGGER IF NOT EXISTS main.journal_unique BEFORE INSERT ON journal
+             WHEN EXISTS(SELECT 1 FROM journal WHERE seq=NEW.seq)
+             BEGIN SELECT RAISE(ABORT,'duplicate'); END;
+             CREATE TRIGGER IF NOT EXISTS authority.observation_unique BEFORE INSERT ON observations
+             WHEN EXISTS(SELECT 1 FROM observations WHERE (intent=NEW.intent AND start=NEW.start) OR rowid=NEW.rowid)
+             BEGIN SELECT RAISE(ABORT,'duplicate'); END;",
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| Veto::Evidence)?;
         let result = sqlx::query(
             "INSERT INTO main.journal SELECT ?,?,?
              WHERE EXISTS(SELECT 1 FROM authority.binding WHERE id=? AND loss IS NULL)

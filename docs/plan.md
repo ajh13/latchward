@@ -79,6 +79,31 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   atomic permits. Recheck the full binding at admission and dispatch.
 - [ ] Schema 2 cutover, executor enforcement and witnessed recovery.
 
+## D19 follow-up
+
+- [x] [Event boundary](evidence/witness.md#event-boundary) · Canonical
+  fixture format, explicit closure absence and negative decoder tests.
+- [x] [Batch boundary](evidence/witness.md#batch-boundary) · Reject
+  discontinuity, cross-stream substitution, oversized ranges and rollback.
+- [x] [Witness commit](evidence/witness.md#witness-commit) · One pinned
+  append handle, exact signed checkpoints and atomic ingress records.
+- [x] [Replacement insert guards](evidence/witness.md#replacement-insert-regression)
+  cover broker and synthetic evidence stores, including row ID conflicts.
+- [x] [Cold reopen](evidence/witness.md#cold-reopen) · Replay the entire
+  signed prefix against an independently retained identity and head.
+- [x] [Checkpoint comparison](evidence/witness.md#independent-checkpoint-comparison)
+  checks both copies and the prior pin in one witness snapshot.
+- [x] [Transport history](evidence/witness.md#monitor-transport-history)
+  records attempts, failures, matched receipts, repeats and alarms.
+- [x] [Read-only monitor replay](evidence/witness.md#monitor-replay)
+  recovers signed positions, interruptions, failures and retained alarms.
+- [x] [Checkpoint time](evidence/witness.md#checkpoint-time) · Exercise
+  fresh skew, replay without time credit, heartbeat due and idle expiry.
+- [ ] Check pending lag and catch-up, durable independent outage alerts
+  and worker recovery against the verified monitor position.
+- [ ] Integrate safe producers, schema negotiation and transactional
+  queue, delivery worker, lag and Red custody checks, then restore gates.
+
 ## Remaining v0.2 queue
 
 1. [D18](decisions/0018-effect-closure.md) synthetic effect closure,

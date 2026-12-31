@@ -1051,6 +1051,7 @@ mod closure;
 mod cold_start;
 mod exits;
 mod history;
+mod immutable;
 mod lineage;
 mod loss;
 mod observations;
