@@ -6,6 +6,7 @@ mod journal;
 mod observations;
 pub use observations::{Observation, Observations};
 mod planner;
+pub mod witness;
 use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use latchward_core::*;
 pub use planner::*;
