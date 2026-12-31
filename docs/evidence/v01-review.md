@@ -356,3 +356,16 @@ A read must never involve the controller or change the slot, even when
 a new reservation already owns it. Replaying the identical, retained
 terminal proof is read-only. Damaged history fails closed. Keep callback
 loss distinct from a power failure or destruction of both fixture stores.
+
+### Remaining process exits
+
+Drive the existing broker and executor in a disposable child process.
+Leave both fixtures without a graceful shutdown, passing the independently
+captured executor head and reservation digest to the parent. Reconstruct
+the task facts only from pinned admission evidence. Compare zero or one
+effect and approval spend on each side of the commit. For handoff, exit
+while the broker writer is still open both before and after executor
+start. Failed reservation and seal audits use SQLite fault injection.
+This tests process death with working storage and checkpoint handoff.
+Power loss, torn storage and untrusted checkpoint custody remain outside
+this experiment.

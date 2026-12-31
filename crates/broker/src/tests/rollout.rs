@@ -1049,6 +1049,7 @@ async fn stale_reconcile_preserves_never_started() {
 }
 mod closure;
 mod cold_start;
+mod exits;
 mod history;
 mod lineage;
 mod loss;

@@ -47,20 +47,20 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] **Terminal readback** · [Process tests](../crates/broker/src/tests/rollout/cold_start.rs)
   cover lost replies before and after broker commit. A conflicting
   restored projection cannot release the slot.
-- [ ] **Remaining process exits** · Exercise reservation failure, exit
-  before signing, dispatch before start, a lost start and failed seal audit
-  in child processes as well as in-process failure injection.
+- [x] **Remaining process exits** · [Five child-process cases](../crates/broker/src/tests/rollout/exits.rs)
+  cover reservation failure, exit before signing, dispatch before start,
+  a lost start and failed seal audit. Independent fixture pins required.
 
 ## Remaining v0.2 queue
 
-1. [D17](decisions/0017-stop-reconciliation.md) Finish process-exit tests.
-   Stale restores require witnessed high-water marks and D19 recovery.
-2. [D18](decisions/0018-effect-closure.md) synthetic effect closure,
+1. [D18](decisions/0018-effect-closure.md) synthetic effect closure,
    permits and schema migration. Coordinate the rollback floor with D19.
-3. [D19](decisions/0019-audit-custody.md) synthetic custody and recovery.
-4. GitHub handoff STOP design. The broker still releases its writer before
+2. [D19](decisions/0019-audit-custody.md) synthetic custody and recovery.
+   Finish the [D17 restore requirements](decisions/0017-stop-reconciliation.md)
+   for witnessed high-water marks, dual control and missing reservations.
+3. GitHub handoff STOP design. The broker still releases its writer before
    the fake send. Require operator approval and a merged design before code.
-5. Review dependency updates and reconcile final gates, evidence and CI.
+4. Review dependency updates and reconcile final gates, evidence and CI.
    Keep deferred operator decisions and the phone gate separate.
 
 ## Historical roadmap
