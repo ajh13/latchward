@@ -61,7 +61,10 @@ impl Broker {
         // Only active deployments. Missing reconstruction records cannot
         // hide a reservation. Age and backoff survive a worker restart.
         let rows = sqlx::query(
-            "SELECT a.intent,COALESCE(json_extract(v.event,'$.slot'),a.slot) AS slot,r.receipt,
+            "SELECT a.intent,COALESCE(json_extract(v.event,'$.slot'),a.slot) AS slot,
+             (SELECT json_extract(e.event,'$.receipt') FROM audit e
+              WHERE json_extract(e.event,'$.intent')=a.intent AND
+              json_extract(e.event,'$.kind')='verifying') AS receipt,
              json_extract(v.event,'$.at') AS reserved,
              json_extract(v.event,'$.version') AS version,
              json_extract(v.event,'$.recovery') AS admission,

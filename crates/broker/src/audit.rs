@@ -90,6 +90,12 @@ impl Broker {
                             .fetch_one(&mut *db)
                             .await?;
                     data["recovery"] = json!(Digest::of(&body));
+                    // Historical verification must survive generation replacement.
+                    data["issuer"] = json!(
+                        sqlx::query_scalar::<_, String>("SELECT issuer FROM executor_control")
+                            .fetch_one(&mut *db)
+                            .await?
+                    );
                     data["slot"] = json!(hash(&(
                         &plan.service.provider_id,
                         &plan.environment.provider_id

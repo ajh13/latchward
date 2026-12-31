@@ -29,13 +29,17 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] **Retained synthetic service evidence** · Signed observations of
   start and terminal state survive executor-file loss. Require the original
   verifier and exact revocation. No release on evidence alone.
+- [x] **Closure evidence review** · Check the admitted plan against
+  the paired observations and original generation. Keep damaged cases
+  visible and held. A proposal grants no authority.
 - [ ] **Attested closure** · Require independent evidence, a durable fence
   and exact fresh consent. Surface incidents in the review UI.
 
 ## Remaining v0.2 queue
 
 1. [D17](decisions/0017-stop-reconciliation.md) independently attested Unknown
-   closure, review UI and repeat-review interlock. Verify crash boundaries before marking complete.
+   closure, review UI and repeat-review interlock. Verify signed history,
+   crash boundaries and stale restore behavior before marking complete.
 2. [D18](decisions/0018-effect-closure.md) synthetic effect closure,
    permits and schema migration. Coordinate the rollback floor with D19.
 3. [D19](decisions/0019-audit-custody.md) synthetic custody and recovery.

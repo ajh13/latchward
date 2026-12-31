@@ -150,7 +150,7 @@ impl Broker {
     }
 }
 
-fn decode(row: &sqlx::sqlite::SqliteRow, id: Digest) -> Result<Intent> {
+pub(super) fn decode(row: &sqlx::sqlite::SqliteRow, id: Digest) -> Result<Intent> {
     let bytes: &[u8] = row.try_get("body")?;
     if Some(Digest::of(bytes).hex()) != row.try_get::<Option<String>, _>("pin")? {
         return Err(Error::Audit);

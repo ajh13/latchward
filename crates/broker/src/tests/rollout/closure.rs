@@ -1,0 +1,152 @@
+use super::*;
+
+async fn lost_terminal(healthy: bool) -> (Lab, Intent) {
+    let mut l = lab().await;
+    let (i, _) = l.start().await;
+    let generation = l.sim.generation().unwrap();
+    l.clock.store(16, SeqCst);
+    l.sim
+        .controller
+        .verify_health(i.digest().unwrap(), 16, healthy, old())
+        .await
+        .unwrap();
+    l.b.record_executor_loss(generation, Digest::of(b"lost"))
+        .await
+        .unwrap();
+    l.b.revoke_lost_executor(generation).await.unwrap();
+    (l, i)
+}
+
+#[tokio::test]
+async fn closure_review_requires_revocation_and_terminal_evidence() {
+    let mut l = lab().await;
+    let (i, _) = l.start().await;
+    let id = i.digest().unwrap();
+    let generation = l.sim.generation().unwrap();
+    let attempt = || l.b.closure_request(id);
+    refused(&l.b, attempt().await, Decision::Denied).await;
+    l.b.record_executor_loss(generation, Digest::of(b"lost"))
+        .await
+        .unwrap();
+    refused(&l.b, attempt().await, Decision::Denied).await;
+    l.b.revoke_lost_executor(generation).await.unwrap();
+    l.clock.store(500, SeqCst);
+    refused(&l.b, attempt().await, Decision::Denied).await;
+    let log = l.b.timeline().await.unwrap();
+    assert_eq!(log.last().unwrap()["kind"], "closure_rejected");
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT active FROM admissions")
+            .fetch_one(&l.b.pool)
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn closure_proposal_binds_disposition_without_releasing() {
+    for healthy in [true, false] {
+        let (l, i) = lost_terminal(healthy).await;
+        let id = i.digest().unwrap();
+        l.clock.store(150, SeqCst);
+        let a = l.b.closure_request(id).await.unwrap();
+        let b = l.b.closure_request(id).await.unwrap();
+        assert_ne!(a.digest().unwrap(), b.digest().unwrap());
+        let events = l.b.timeline().await.unwrap();
+        let proposal = events.last().unwrap();
+        assert_eq!(proposal["kind"], "closure_proposed");
+        assert_eq!(proposal["request"], b.digest().unwrap().hex());
+        assert_eq!(proposal["intent"], id.hex());
+        assert_eq!(
+            proposal["disposition"],
+            if healthy { "Committed" } else { "RolledBack" }
+        );
+        assert_eq!(proposal["result"], "Pending");
+        assert_eq!(events[events.len() - 2]["kind"], "closure_lookup");
+        assert!(
+            sqlx::query_scalar::<_, bool>("SELECT active FROM admissions")
+                .fetch_one(&l.b.pool)
+                .await
+                .unwrap()
+        );
+    }
+}
+
+#[tokio::test]
+async fn closure_rejects_changed_reservation_and_corrupt_service_evidence() {
+    for fault in [
+        "UPDATE rollouts SET verifier=zeroblob(32)",
+        "UPDATE admissions SET fence=fence+1",
+        "UPDATE rollouts SET phase='NeverStarted'",
+        "UPDATE recovery SET body=x'00'",
+        "UPDATE rollouts SET receipt='corrupt'",
+        "service",
+    ] {
+        let (l, i) = lost_terminal(true).await;
+        if fault == "service" {
+            let path = l
+                .dir
+                .path()
+                .join(format!("fixture-{}.db", l.sim.generation().unwrap().hex()));
+            let db = SqlitePool::connect_with(SqliteConnectOptions::new().filename(path))
+                .await
+                .unwrap();
+            sqlx::raw_sql(
+                "DROP TRIGGER immutable; UPDATE observations SET signature=x'00' WHERE start=0",
+            )
+            .execute(&db)
+            .await
+            .unwrap();
+        } else {
+            sqlx::query(fault).execute(&l.b.pool).await.unwrap();
+        }
+        refused(
+            &l.b,
+            l.b.closure_request(i.digest().unwrap()).await,
+            Decision::Denied,
+        )
+        .await;
+        assert!(
+            sqlx::query_scalar::<_, bool>("SELECT active FROM admissions")
+                .fetch_one(&l.b.pool)
+                .await
+                .unwrap()
+        );
+    }
+}
+
+#[tokio::test]
+async fn audit_receipt_remains_visible_when_local_projection_is_damaged() {
+    let (l, i) = lost_terminal(true).await;
+    let id = i.digest().unwrap();
+    let evidence =
+        l.b.timeline()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|e| e["kind"] == "verifying")
+            .unwrap();
+    sqlx::query("UPDATE rollouts SET receipt='damaged'")
+        .execute(&l.b.pool)
+        .await
+        .unwrap();
+    l.clock.store(45, SeqCst);
+    let cases = l.b.recovery_incidents().await.unwrap();
+    assert_eq!(cases[0].receipt.unwrap().hex(), evidence["receipt"]);
+    refused(&l.b, l.b.closure_request(id).await, Decision::Denied).await;
+}
+
+#[tokio::test]
+async fn future_terminal_proof_cannot_enter_review() {
+    let (l, i) = lost_terminal(true).await;
+    l.clock.store(15, SeqCst);
+    refused(
+        &l.b,
+        l.b.closure_request(i.digest().unwrap()).await,
+        Decision::Denied,
+    )
+    .await;
+    assert_eq!(
+        l.b.timeline().await.unwrap().last().unwrap()["kind"],
+        "closure_rejected"
+    );
+}
