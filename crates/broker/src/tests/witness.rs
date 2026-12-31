@@ -55,6 +55,7 @@ struct Lab {
     _dir: tempfile::TempDir,
     db: SqlitePool,
     channel: AppendOnly,
+    monitor: latchward_synthetic::witness::monitor::Monitor,
     verifier: Verifier,
     clock: Arc<AtomicU32>,
 }
@@ -65,7 +66,7 @@ async fn lab(label: u8) -> Lab {
     let time = clock.clone();
     // Deterministic, public test labels only.
     let signer = Ed25519KeyPair::from_seed_unchecked(id(label).bytes()).unwrap();
-    let (channel, verifier) =
+    let (channel, monitor, verifier) =
         AppendOnly::create(&path, stream(), id(15), signer, move || time.load(SeqCst))
             .await
             .unwrap();
@@ -76,6 +77,7 @@ async fn lab(label: u8) -> Lab {
         _dir: dir,
         db,
         channel,
+        monitor,
         verifier,
         clock,
     }
@@ -190,4 +192,5 @@ async fn custody_and_ingress_commit_before_receipt() {
     assert_eq!(d.cursor().tip, c.cursor().tip);
     assert_eq!(d.cursor().number, 2);
 }
+mod monitor;
 mod reopen;

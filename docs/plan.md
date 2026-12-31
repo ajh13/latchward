@@ -88,8 +88,10 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   cover broker and synthetic evidence stores, including row ID conflicts.
 - [x] [Cold reopen](evidence/witness.md#cold-reopen) · Replay the entire
   signed prefix against an independently retained identity and head.
-- [ ] Verify heartbeat freshness and independent monitoring, including
-  custody of failed and duplicate transport attempts.
+- [x] [Checkpoint comparison](evidence/witness.md#independent-checkpoint-comparison)
+  checks both copies and the prior pin in one witness snapshot.
+- [ ] Persist monitor history, including failed and duplicate attempts.
+  Verify elapsed time, heartbeat freshness and independent alerts.
 - [ ] Integrate safe producers, schema negotiation and transactional
   queue, delivery worker, lag and Red custody checks, then restore gates.
 
