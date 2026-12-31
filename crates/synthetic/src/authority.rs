@@ -43,11 +43,14 @@ impl Authority {
             CREATE TRIGGER immutable BEFORE UPDATE ON observations BEGIN SELECT RAISE(ABORT,'immutable'); END;
             CREATE TRIGGER permanent BEFORE DELETE ON observations BEGIN SELECT RAISE(ABORT,'permanent'); END;")
             .execute(&mut db).await.map_err(|_|Veto::Evidence)?;
-        sqlx::query("INSERT INTO binding VALUES(?,NULL)")
+        let inserted = sqlx::query("INSERT INTO binding VALUES(?,NULL)")
             .bind(id.hex())
             .execute(&mut db)
             .await
             .map_err(|_| Veto::Evidence)?;
+        if inserted.rows_affected() != 1 {
+            return Err(Veto::Evidence);
+        }
         Ok(())
     }
 

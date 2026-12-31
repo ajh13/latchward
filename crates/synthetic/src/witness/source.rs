@@ -51,9 +51,9 @@ impl Publisher {
         sqlx::raw_sql(include_str!("source/schema.sql"))
             .execute(&mut *tx)
             .await?;
-        sqlx::query("INSERT INTO source_identity VALUES(1,?)")
+        sqlx::query("INSERT INTO source_identity VALUES(1,?) RETURNING 1")
             .bind(link.hex())
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
         tx.commit().await?;
         Ok(Self {

@@ -581,10 +581,10 @@ impl Simulation {
             tx.rollback().await?;
             return b.veto(i, Veto::Fence).await;
         }
-        sqlx::query("INSERT INTO seals(intent,proof) VALUES(?,?)")
+        sqlx::query("INSERT INTO seals(intent,proof) VALUES(?,?) RETURNING 1")
             .bind(id.hex())
             .bind(canonical(&proof)?)
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
         sqlx::query("UPDATE rollouts SET phase='NeverStarted',receipt=? WHERE intent=?")
             .bind(hash(&proof)?.hex())

@@ -218,11 +218,11 @@ impl Recording {
         {
             return Err(Fault::Chain);
         }
-        sqlx::query("INSERT INTO transport VALUES(?,?,?)")
+        sqlx::query("INSERT INTO transport VALUES(?,?,?) RETURNING 1")
             .bind(next.position)
             .bind(bytes)
             .bind(next.link.hex())
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
         tx.commit().await?;
         Ok(next)
