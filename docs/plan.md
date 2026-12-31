@@ -107,8 +107,11 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] [Authorization writes](../crates/broker/src/tests/authority_writes.rs)
   require registration, task changes, approval issue and spend, budget
   debits and idempotency before success.
-- [ ] Test control and executor state changes against skipped SQLite
-  updates, including restore and replacement.
+- [x] [Required control changes](evidence/witness.md#required-control-changes)
+  cover the STOP target, epoch, resume acknowledgement, restored grants
+  and executor generation replacement.
+- [ ] Check skipped rollout phase changes and simulated admin writes.
+  Preserve independent executor replay tests and held slots.
 - [ ] Persist the exact outstanding batch and atomic receipt cursor. Integrate
   safe producers, negotiation, delivery, lag and Red custody, then restore.
 

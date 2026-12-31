@@ -419,3 +419,33 @@ async fn missing_authority_spends_review_and_requires_fresh_candidate() {
         "executor_replaced"
     );
 }
+
+#[tokio::test]
+async fn skipped_replacement_update_retains_loss_and_spends_review() {
+    for sql in [
+        "CREATE TRIGGER offline BEFORE UPDATE OF verifier ON executor_control BEGIN SELECT RAISE(IGNORE); END",
+        "CREATE TRIGGER offline BEFORE UPDATE OF epoch ON control BEGIN SELECT RAISE(IGNORE); END",
+    ] {
+        let l = lab().await;
+        revoke(&l).await;
+        let candidate = Candidate::propose(&l.b, snapshot()).await.unwrap();
+        attest(&l, &candidate).await;
+        let pins = || {
+            sqlx::query_as::<_, (Vec<u8>, String, u32, bool)>(
+                "SELECT verifier,issuer,epoch,paused FROM executor_control JOIN control USING(id)",
+            )
+            .fetch_one(&l.b.pool)
+        };
+        let before = pins().await.unwrap();
+        assert!(before.3);
+        sqlx::query(sql).execute(&l.b.pool).await.unwrap();
+        assert!(matches!(
+            candidate.install(&l.b, &l.dir.path().join("unbound")).await,
+            Err(Error::Storage)
+        ));
+        assert_eq!(pins().await.unwrap(), before);
+        let log = l.b.timeline().await.unwrap();
+        assert_eq!(log.last().unwrap()["kind"], "replacement_reserved");
+        assert!(!log.iter().any(|event| event["kind"] == "executor_replaced"));
+    }
+}
