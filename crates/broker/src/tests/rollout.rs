@@ -1049,3 +1049,4 @@ async fn stale_reconcile_preserves_never_started() {
 }
 mod cold_start;
 mod loss;
+mod replacement;

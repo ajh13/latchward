@@ -426,6 +426,17 @@ fn origin() -> Url {
     Url::parse("https://operator.example.test").unwrap()
 }
 fn review(b: Arc<Broker>, i: Intent) -> (Review, SoftPasskey) {
+    let (auth, passkey, key) = operator_fixture();
+    (
+        Review::new(b, i, auth, passkey, "https://operator.example.test".into()),
+        key,
+    )
+}
+fn operator_fixture() -> (
+    webauthn_rs::prelude::Webauthn,
+    webauthn_rs::prelude::Passkey,
+    SoftPasskey,
+) {
     let auth = WebauthnBuilder::new("operator.example.test", &origin())
         .unwrap()
         .build()
@@ -436,10 +447,7 @@ fn review(b: Arc<Broker>, i: Intent) -> (Review, SoftPasskey) {
     let mut key = SoftPasskey::new(true);
     let reg = key.do_registration(origin(), options).unwrap();
     let passkey = auth.finish_passkey_registration(&reg, &state).unwrap();
-    (
-        Review::new(b, i, auth, passkey, "https://operator.example.test".into()),
-        key,
-    )
+    (auth, passkey, key)
 }
 async fn approve(b: Arc<Broker>, i: &Intent) {
     let digest = i.digest().unwrap().hex();
