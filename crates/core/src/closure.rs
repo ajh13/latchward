@@ -2,6 +2,7 @@
 //! and no authority to execute, including for complete graphs.
 pub mod catalog;
 pub mod envelope;
+pub mod scoped;
 pub mod seed;
 use crate::{Digest, Effects, Error, Lane, Tier, Verb, classify};
 use serde::Serialize;
