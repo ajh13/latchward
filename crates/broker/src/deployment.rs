@@ -297,7 +297,7 @@ impl Broker {
         Ok(())
     }
 
-    async fn phase(&self, i: &Intent, p: Phase) -> Result<()> {
+    pub(super) async fn phase(&self, i: &Intent, p: Phase) -> Result<()> {
         let mut tx = self.begin().await?;
         let kind = match p {
             Phase::Proposed => "proposed",
@@ -313,7 +313,7 @@ impl Broker {
         tx.commit().await?;
         Ok(())
     }
-    async fn veto<T>(&self, i: &Intent, v: Veto) -> Result<T> {
+    pub(super) async fn veto<T>(&self, i: &Intent, v: Veto) -> Result<T> {
         let mut tx = self.begin().await?;
         let reason = match v {
             Veto::Stopped => "executor_stop",
@@ -346,7 +346,10 @@ impl Broker {
         let body = &r.body;
         let phase = body.phase;
         let valid = match phase {
-            Phase::Verifying => prior == "Executing" && body.observed == p.desired.artifact,
+            Phase::Verifying => {
+                matches!(prior.as_str(), "Approved" | "Executing" | "verifying")
+                    && body.observed == p.desired.artifact
+            }
             Phase::Committed => {
                 body.observed == p.desired.artifact
                     && body.health_checks >= i.binding().obligations.health_checks
@@ -365,6 +368,18 @@ impl Broker {
         {
             tx.rollback().await?;
             return self.veto(i, Veto::Signature).await;
+        }
+        if phase == Phase::Verifying && prior == "verifying" {
+            let stored: String = sqlx::query_scalar("SELECT receipt FROM rollouts WHERE intent=?")
+                .bind(id.hex())
+                .fetch_one(&mut *tx)
+                .await?;
+            if stored != hash(&(body, &r.signature))?.hex() {
+                tx.rollback().await?;
+                return self.veto(i, Veto::Evidence).await;
+            }
+            tx.commit().await?;
+            return Ok(phase);
         }
         let terminal = phase != Phase::Verifying;
         let kind = if !terminal {

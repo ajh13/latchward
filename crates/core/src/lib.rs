@@ -102,7 +102,7 @@ pub enum Verb {
     Cancel,
     Meta(Meta),
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Tier {
     Enrolled,
     Restricted,
@@ -116,7 +116,8 @@ pub struct Principal {
     pub tier: Tier,
     pub delegation: Vec<String>,
 }
-#[derive(Clone, Serialize, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Inventory {
     pub name: String,
     pub provider_id: String,
@@ -164,7 +165,8 @@ pub struct Revision {
     pub config: Configuration,
     pub data: Data,
 }
-#[derive(Clone, Serialize)]
+#[derive(Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Source {
     pub repository: Inventory,
     pub commit: String,
@@ -282,14 +284,16 @@ impl Operation {
         }
     }
 }
-#[derive(Clone, Serialize)]
+#[derive(Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Obligations {
     pub backup: bool,
     pub rehearsal: bool,
     pub soak_seconds: u32,
     pub health_checks: u32,
 }
-#[derive(Clone, Serialize)]
+#[derive(Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Binding {
     pub executor_version: String,
     pub obligations: Obligations,

@@ -17,6 +17,9 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] **Generation audit follow-ups** · Retain historical revocation proof
   across binding changes. Audit repeat reads. Verify delayed fence and
   seal rejection, independent ceremony replay and spent-review recovery.
+- [x] **Restart inputs** · [Recovery tests](../crates/broker/src/tests/rollout/recovery.rs)
+  reconstruct the admitted intent by digest for evidence lookup. A legacy
+  reservation without the recovery record stays held.
 - [ ] **Recovery scheduling and attested closure** · Bound repair attempts
   and incident escalation. Never release on timeout.
 
