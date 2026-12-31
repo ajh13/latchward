@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 //! Protocol-independent, v1 canonical authorization records.
+pub mod closure;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
