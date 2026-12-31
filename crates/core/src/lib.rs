@@ -401,6 +401,7 @@ pub struct Admission {
     pub epoch: u32,
 }
 #[derive(Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Receipt {
     pub intent: Digest,
     pub fence: i64,
@@ -408,6 +409,30 @@ pub struct Receipt {
     pub observed: Digest,
     pub health_checks: u32,
     pub at: u32,
+    pub destination: Destination,
+    pub ticket_epoch: u32,
+    pub expires: u32,
+    pub sequence: i64,
+    pub observed_epoch: u32,
+    pub reason: Reason,
+    pub revision: Digest,
+    pub ledger: Digest,
+    pub previous_ledger: Option<Digest>,
+    pub health: Digest,
+    pub start: Option<Box<Signed<Receipt>>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Reason {
+    Started,
+    Healthy,
+    HealthFailed,
+}
+
+impl Receipt {
+    pub fn message(&self) -> Result<Vec<u8>, Error> {
+        canonical(&("receipt-v2", self))
+    }
 }
 #[derive(Deserialize, Serialize, Clone)]
 pub struct Signed<T> {
@@ -466,6 +491,7 @@ pub struct Seal {
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct NeverStarted {
+    pub sequence: i64,
     pub reservation: Seal,
     pub observed: EpochFence,
     pub at: u32,
@@ -505,6 +531,6 @@ impl Destination {
         canonical(&("seal-request-v2", self, body))
     }
     pub fn never_started(&self, body: &NeverStarted) -> Result<Vec<u8>, Error> {
-        canonical(&("never-started-v2", self, body))
+        canonical(&("never-started-v3", self, body))
     }
 }

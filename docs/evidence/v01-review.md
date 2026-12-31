@@ -335,3 +335,14 @@ Use the unique fixture key pair as journal lineage. Store the exact
 unsigned ticket bytes and audit pin with the reservation before signing.
 Require a matching committed admission before local handoff. Never sign
 again from retained bytes. A missing or legacy pin cannot authorize start.
+
+### Checking signed history before releasing the slot
+
+A signed terminal digest alone cannot prove the ordered start, required
+soak or restored ledger. Retain the signed start with the terminal proof.
+Bind both transitions to the committed ticket, journal sequence, destination,
+observed epoch and state, original window, revision and ledger hashes.
+Verify the health decision against the required checks and start time.
+A contradictory signed result or locally changed prior phase must retain
+the slot. A missed start must be verified and recorded with the terminal
+outcome in one broker transaction, without another effect.

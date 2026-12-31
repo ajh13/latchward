@@ -41,13 +41,16 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] **Pinned ticket and seal signatures** · [Lineage tests](../crates/broker/src/tests/rollout/lineage.rs)
   cover two generations sharing an issuer, retained ticket corruption
   and a changed fence before sealing.
-- [ ] **Signed outcome history** · Verify start and terminal ordering,
-  binding and health evidence, including missed transitions.
+- [x] **Signed outcome history** · [History tests](../crates/broker/src/tests/rollout/history.rs)
+  check ordering, health, ledger and prior evidence even with a valid
+  signature. Recover a missed start atomically with the terminal result.
+- [ ] **Crash boundaries** · Verify restart on either side of the final
+  broker commit and read-only terminal history by reservation.
 
 ## Remaining v0.2 queue
 
-1. [D17](decisions/0017-stop-reconciliation.md) Verify signed history,
-   crash boundaries and stale restore behavior before marking complete.
+1. [D17](decisions/0017-stop-reconciliation.md) Verify crash boundaries and
+   stale restore behavior before marking complete.
 2. [D18](decisions/0018-effect-closure.md) synthetic effect closure,
    permits and schema migration. Coordinate the rollback floor with D19.
 3. [D19](decisions/0019-audit-custody.md) synthetic custody and recovery.

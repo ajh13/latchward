@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Active {
+    destination: Destination,
+    ticket_epoch: u32,
     id: Digest,
     fence: i64,
     expires: u32,
@@ -167,7 +169,44 @@ impl Controller {
         health_checks: u32,
     ) -> Result<Signed<Receipt>, Veto> {
         let a = next.active.as_ref().ok_or(Veto::State)?;
+        let (reason, start) = match phase {
+            Phase::Verifying => (Reason::Started, None),
+            Phase::Committed | Phase::RolledBack => {
+                let proof = next.receipts.get(&a.id).ok_or(Veto::Evidence)?;
+                let reason = if phase == Phase::Committed {
+                    Reason::Healthy
+                } else {
+                    Reason::HealthFailed
+                };
+                (reason, Some(Box::new(proof.clone())))
+            }
+            _ => return Err(Veto::State),
+        };
         let body = Receipt {
+            destination: a.destination,
+            ticket_epoch: a.ticket_epoch,
+            expires: a.expires,
+            observed_epoch: next.control.epoch,
+            sequence: self.journal.next_sequence()?,
+            reason,
+            revision: hash(&next.current).map_err(|_| Veto::Evidence)?,
+            ledger: hash(&next.authorized).map_err(|_| Veto::Evidence)?,
+            previous_ledger: if start.is_none() {
+                Some(hash(&a.previous_authorization).map_err(|_| Veto::Evidence)?)
+            } else {
+                None
+            },
+            health: hash(&(
+                "health-v1",
+                a.id,
+                a.started,
+                at,
+                phase,
+                next.observed,
+                health_checks,
+            ))
+            .map_err(|_| Veto::Evidence)?,
+            start,
             intent: a.id,
             fence: a.fence,
             phase,
@@ -175,7 +214,7 @@ impl Controller {
             at,
             health_checks,
         };
-        let msg = canonical(&("receipt-v1", &body)).map_err(|_| Veto::Signature)?;
+        let msg = body.message().map_err(|_| Veto::Signature)?;
         let signature = self
             .signer
             .try_sign(&msg)
@@ -203,6 +242,9 @@ impl Controller {
     ) -> Result<Signed<Receipt>, Veto> {
         let a = self.state.active.as_ref().ok_or(Veto::State)?;
         if id != a.id {
+            return Err(Veto::State);
+        }
+        if now < a.started {
             return Err(Veto::State);
         }
         if now >= a.expires {
@@ -283,6 +325,8 @@ impl Executor for Controller {
             .authorized
             .replace((plan.source.commit.clone(), plan.desired.artifact));
         next.active = Some(Active {
+            destination,
+            ticket_epoch: a.epoch,
             id: a.intent,
             fence: a.fence,
             expires: a.expires,
@@ -415,6 +459,7 @@ impl Controller {
             return Err(Veto::Stopped);
         }
         let body = NeverStarted {
+            sequence: self.journal.next_sequence()?,
             reservation,
             observed,
             at: now,

@@ -10,6 +10,7 @@ pub mod github;
 mod identity;
 pub use identity::{Handle, Peer, Scope, Session};
 mod closure;
+mod history;
 mod policy;
 mod recovery;
 pub use closure::ClosureRequest;
