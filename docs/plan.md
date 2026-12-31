@@ -56,7 +56,9 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] **Bounded topology** · [Core tests](../crates/core/src/closure/tests.rs)
   exercise reachability, path floors, SCC depth and raw limits.
   [Resolver assumptions](evidence/effect-closure.md) require trusted facts.
-- [ ] Catalog identity, aliases, typed root diff and finite Red envelopes.
+- [x] [Catalog identity and aliases](evidence/effect-closure.md#alias-and-identity-boundary)
+  bind complete mappings, preserve arguments and count alias edges.
+- [ ] Typed root diff, unchanged dependencies and finite Red envelopes.
 - [ ] Reviewed catalog publication, scoped grants, policy, review and
   atomic permits. Recheck the full binding at admission and dispatch.
 - [ ] Schema 2 cutover, executor enforcement and witnessed recovery.

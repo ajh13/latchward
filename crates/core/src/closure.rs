@@ -1,5 +1,6 @@
 //! D18. Pure resolution over a pinned, trusted source. No wire decoder
 //! and no authority to execute, including for complete graphs.
+pub mod catalog;
 use crate::{Digest, Effects, Error, Lane, Tier, Verb, classify};
 use serde::Serialize;
 use std::{
@@ -56,6 +57,7 @@ pub enum ControlFlow {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Ord, PartialOrd, Serialize)]
 pub enum Flow {
+    Alias,
     Member,
     Dependency,
     Data(DataFlow),
@@ -95,6 +97,11 @@ pub struct Rules {
     pub outbound: Option<BTreeSet<Link>>,
 }
 impl Rules {
+    fn is_mapping(&self) -> bool {
+        self.outbound.as_ref().is_some_and(|links| {
+            links.len() == 1 && links.first().is_some_and(|link| link.flow == Flow::Alias)
+        })
+    }
     fn floor(&self, tier: Tier, verb: Verb) -> Lane {
         let sensitivity = match self.sensitivity {
             Sensitivity::Ordinary => Lane::Green,
@@ -126,6 +133,18 @@ pub struct Graph {
     lane: Lane,
 }
 impl Graph {
+    /// Mapping visits carry evidence but confer no independent authority.
+    pub fn operations(&self) -> impl Iterator<Item = &Node> {
+        self.nodes.iter().filter(|node| !node.rules.is_mapping())
+    }
+    pub fn requires_self_deploy(&self) -> bool {
+        self.nodes.iter().any(|n| {
+            n.key.verb == Verb::Deploy
+                && (n.key.resource.kind == Kind::Controller
+                    || n.rules.sensitivity == Sensitivity::ControlPlane)
+        })
+    }
+
     pub fn nodes(&self) -> &[Node] {
         &self.nodes
     }
@@ -161,7 +180,7 @@ impl Resolution {
 
 /// A missing identity or inconsistent classification is a hard error.
 /// Unknown expansion or overflow returns a reason without any partial plan.
-pub fn resolve(
+fn resolve(
     root: Visit,
     tier: Tier,
     lookup: impl Fn(&Visit) -> Option<Rules>,
@@ -176,7 +195,7 @@ pub fn resolve(
         if r.generation == 0
             || r.provider.is_empty()
             || r.id.is_empty()
-            || rules.effects.is_empty()
+            || rules.effects.is_empty() != rules.is_mapping()
             || identities
                 .insert(
                     (r.provider.clone(), r.kind, r.id.clone()),
