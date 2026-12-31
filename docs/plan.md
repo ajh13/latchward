@@ -38,6 +38,11 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] **Incident visibility and repeat review** · [Tests](../crates/broker/src/tests/rollout/repeat.rs)
   cover held standing requests, stale passkey challenges and consent,
   nonce reuse and incomplete reservation history.
+- [x] **Pinned ticket and seal signatures** · [Lineage tests](../crates/broker/src/tests/rollout/lineage.rs)
+  cover two generations sharing an issuer, retained ticket corruption
+  and a changed fence before sealing.
+- [ ] **Signed outcome history** · Verify start and terminal ordering,
+  binding and health evidence, including missed transitions.
 
 ## Remaining v0.2 queue
 

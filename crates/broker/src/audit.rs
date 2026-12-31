@@ -90,6 +90,12 @@ impl Broker {
                             .fetch_one(&mut *db)
                             .await?;
                     data["recovery"] = json!(Digest::of(&body));
+                    let ticket: Vec<u8> =
+                        sqlx::query_scalar("SELECT body FROM tickets WHERE intent=?")
+                            .bind(i.digest()?.hex())
+                            .fetch_one(&mut *db)
+                            .await?;
+                    data["ticket"] = json!(Digest::of(&ticket));
                     data["reservation_nonce"] = json!(hash(&i.binding().nonce)?);
                     // Historical verification must survive generation replacement.
                     data["issuer"] = json!(

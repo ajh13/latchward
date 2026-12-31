@@ -236,7 +236,17 @@ impl Executor for Controller {
         view: ExecutionView,
     ) -> Result<Signed<Receipt>, Veto> {
         let a = &ticket.body;
-        let msg = canonical(&("admission-v1", a)).map_err(|_| Veto::Signature)?;
+        let Operation::Deploy(plan) = i.operation() else {
+            return Err(Veto::State);
+        };
+        let destination = Destination::new(
+            self.state.control.broker,
+            self.state.control.executor,
+            &plan.service,
+            &plan.environment,
+        )
+        .map_err(|_| Veto::Evidence)?;
+        let msg = destination.ticket(a).map_err(|_| Veto::Signature)?;
         UnparsedPublicKey::new(&ED25519, &self.issuer)
             .verify(&msg, &ticket.signature)
             .map_err(|_| Veto::Signature)?;
@@ -264,9 +274,6 @@ impl Executor for Controller {
             return Err(Veto::Busy);
         }
         self.snapshot.check(i, view.now)?;
-        let Operation::Deploy(plan) = i.operation() else {
-            return Err(Veto::State);
-        };
         if self.state.observed != plan.previous.artifact {
             return Err(Veto::Drift);
         }
@@ -363,7 +370,16 @@ impl Controller {
         now: u32,
     ) -> Result<Signed<NeverStarted>, Veto> {
         let reservation = request.body;
-        let msg = canonical(&("seal-request-v1", reservation)).map_err(|_| Veto::Signature)?;
+        let destination = Destination::new(
+            self.state.control.broker,
+            self.state.control.executor,
+            &self.snapshot.service,
+            &self.snapshot.environment,
+        )
+        .map_err(|_| Veto::Evidence)?;
+        let msg = destination
+            .seal(&reservation)
+            .map_err(|_| Veto::Signature)?;
         UnparsedPublicKey::new(&ED25519, &self.issuer)
             .verify(&msg, &request.signature)
             .map_err(|_| Veto::Signature)?;
@@ -403,7 +419,9 @@ impl Controller {
             observed,
             at: now,
         };
-        let msg = canonical(&("never-started-v1", body)).map_err(|_| Veto::Signature)?;
+        let msg = destination
+            .never_started(&body)
+            .map_err(|_| Veto::Signature)?;
         let signature = self
             .signer
             .try_sign(&msg)

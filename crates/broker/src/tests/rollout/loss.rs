@@ -427,7 +427,12 @@ async fn revoked_fence_and_seal_cannot_append_on_replay() {
     };
     let request = Signed {
         body: seal,
-        signature: sign(canonical(&("seal-request-v1", seal)).unwrap()),
+        signature: sign(
+            Destination::new(resume.broker, resume.executor, &s.service, &s.environment)
+                .unwrap()
+                .seal(&seal)
+                .unwrap(),
+        ),
     };
     let generation = l.sim.generation().unwrap();
     let head = l.sim.controller.checkpoint().unwrap();

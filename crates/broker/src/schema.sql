@@ -67,3 +67,9 @@ CREATE INDEX IF NOT EXISTS executor_transitions ON audit(seq)
 CREATE TABLE IF NOT EXISTS recovery (
     intent TEXT PRIMARY KEY REFERENCES admissions(intent), body BLOB NOT NULL
 );
+-- Unsigned, immutable evidence. No path signs a retained ticket again.
+CREATE TABLE IF NOT EXISTS tickets (
+    intent TEXT PRIMARY KEY REFERENCES admissions(intent), body BLOB NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS ticket_immutable BEFORE UPDATE ON tickets BEGIN SELECT RAISE(ABORT,'immutable'); END;
+CREATE TRIGGER IF NOT EXISTS ticket_permanent BEFORE DELETE ON tickets BEGIN SELECT RAISE(ABORT,'permanent'); END;
