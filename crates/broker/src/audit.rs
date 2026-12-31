@@ -68,7 +68,20 @@ impl Broker {
             data["verb"] = json!(t.verb);
             data["plan"] = json!(i.plan_hash());
             data["effects"] = json!(i.effects());
+            if let Operation::Cancel { active, .. } = i.operation() {
+                data["cancels"] = json!(active);
+            }
             if let Operation::Deploy(plan) = i.operation() {
+                if kind == "never_started" {
+                    let cancellation: Option<String> = sqlx::query_scalar(
+                        "SELECT json_extract(CAST(proof AS TEXT),'$.body.reservation.cancellation')
+                         FROM seals WHERE intent=?",
+                    )
+                    .bind(i.digest()?.hex())
+                    .fetch_one(&mut *db)
+                    .await?;
+                    data["cancellation"] = json!(cancellation);
+                }
                 data["evidence"] = json!(plan.evidence);
                 if kind == "approved" {
                     let body: Vec<u8> =

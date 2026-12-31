@@ -510,7 +510,28 @@ impl Simulation {
             tx.rollback().await?;
             return b.veto(i, Veto::State).await;
         }
-        if let Some(c) = cancel {
+        // An interrupted cancellation already has a signed seal. Its approval
+        // may have expired since. Only read evidence, never re-send a cancel.
+        let retained = if cancel.is_none() {
+            self.controller.sealed(id).cloned()
+        } else {
+            None
+        };
+        let historical = retained
+            .as_ref()
+            .and_then(|r| r.body.reservation.cancellation);
+        if let Some(digest) = historical {
+            let admitted: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM admissions a JOIN approvals p USING(intent)
+                 JOIN audit v ON json_extract(v.event,'$.intent')=a.intent
+                 WHERE a.intent=? AND p.spent=1 AND json_extract(v.event,'$.kind')='admission'
+                 AND json_extract(v.event,'$.result')='Allow' AND json_extract(v.event,'$.cancels')=?)",
+            ).bind(digest.hex()).bind(id.hex()).fetch_one(&mut *tx).await?;
+            if !admitted {
+                tx.rollback().await?;
+                return b.veto(i, Veto::Evidence).await;
+            }
+        } else if let Some(c) = cancel {
             if phase != "Approved"
                 || b.revalidate(&mut tx, c.task()).await? != Decision::Allow
                 || b.now() >= c.binding().expires
@@ -529,23 +550,27 @@ impl Simulation {
             fence: row.try_get("fence")?,
             epoch: i.task().epoch,
             expires: i.binding().expires,
-            cancellation: cancel.map(Intent::digest).transpose()?,
+            cancellation: cancel.map(Intent::digest).transpose()?.or(historical),
         };
-        let signature = self
-            .issuer
-            .try_sign(&canonical(&("seal-request-v1", body))?)
-            .map_err(|_| Error::Input)?
-            .as_ref()
-            .to_vec();
-        let proof = match self
-            .controller
-            .seal(&Signed { body, signature }, b.now())
-            .await
-        {
-            Ok(r) => r,
-            Err(v) => {
-                tx.rollback().await?;
-                return b.veto(i, v).await;
+        let proof = if let Some(proof) = retained {
+            proof
+        } else {
+            let signature = self
+                .issuer
+                .try_sign(&canonical(&("seal-request-v1", body))?)
+                .map_err(|_| Error::Input)?
+                .as_ref()
+                .to_vec();
+            match self
+                .controller
+                .seal(&Signed { body, signature }, b.now())
+                .await
+            {
+                Ok(r) => r,
+                Err(v) => {
+                    tx.rollback().await?;
+                    return b.veto(i, v).await;
+                }
             }
         };
         let observed = proof.body.observed;
@@ -553,8 +578,8 @@ impl Simulation {
             || observed.broker != issuer
             || observed.executor != Digest::of(&self.verifier)
             || observed.epoch > ack
-            || (cancel.is_none() && observed.epoch <= body.epoch)
-            || (cancel.is_some() && (observed.paused || observed.epoch != body.epoch))
+            || (body.cancellation.is_none() && observed.epoch <= body.epoch)
+            || (body.cancellation.is_some() && (observed.paused || observed.epoch != body.epoch))
             || UnparsedPublicKey::new(&ED25519, &self.verifier)
                 .verify(
                     &canonical(&("never-started-v1", proof.body))?,

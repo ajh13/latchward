@@ -20,6 +20,9 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] **Restart inputs** · [Recovery tests](../crates/broker/src/tests/rollout/recovery.rs)
   reconstruct the admitted intent by digest for evidence lookup. A legacy
   reservation without the recovery record stays held.
+- [x] **Interrupted cancellation** · Recover a signed seal after a failed
+  broker commit. Require the exact spent cancellation admission before
+  releasing the held slot, even after restart.
 - [ ] **Recovery scheduling and attested closure** · Bound repair attempts
   and incident escalation. Never release on timeout.
 

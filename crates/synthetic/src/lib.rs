@@ -343,6 +343,14 @@ impl Controller {
 }
 
 impl Controller {
+    /// Evidence lookup only. Never recreate a lost cancellation request.
+    pub fn sealed(&self, id: Digest) -> Option<&Signed<NeverStarted>> {
+        if !self.journal.available {
+            return None;
+        }
+        self.state.seals.get(&id)
+    }
+
     /// Serialize the terminal tombstone with starts. Never infer a refusal
     /// from absence, expiry, an observed digest or a caller's execution view.
     pub async fn seal(
