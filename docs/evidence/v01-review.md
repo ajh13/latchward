@@ -232,3 +232,15 @@ current loss can enter replacement review. Exercise both a changed binding
 and a missing outcome audit. A spent installation attempt after a missing
 authority needs the original evidence restored, a fresh candidate, path
 and operator ceremony. Never refund the first attestation.
+
+### Recovering evidence without reissuing authority
+
+Record the inputs to a single synthetic deployment at admission, in the
+same writer transaction as its fence and any spent approval. Pin a hash of
+the recovery bytes in the immutable approval event. Rebuild the intent
+only inside the broker and rederive classification before matching its
+digest, generation, slot and fence. Never load a task handle, passkey,
+approval or admission signature from recovery storage. The only consumer
+is evidence lookup. Malformed, missing or transplanted records leave the
+reservation held. A valid terminal receipt from the original execution
+window can still be reconciled after task expiry and grant revocation.

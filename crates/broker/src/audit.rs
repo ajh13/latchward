@@ -70,6 +70,14 @@ impl Broker {
             data["effects"] = json!(i.effects());
             if let Operation::Deploy(plan) = i.operation() {
                 data["evidence"] = json!(plan.evidence);
+                if kind == "approved" {
+                    let body: Vec<u8> =
+                        sqlx::query_scalar("SELECT body FROM recovery WHERE intent=?")
+                            .bind(i.digest()?.hex())
+                            .fetch_one(&mut *db)
+                            .await?;
+                    data["recovery"] = json!(Digest::of(&body));
+                }
                 let receipt: Option<String> =
                     sqlx::query_scalar("SELECT receipt FROM rollouts WHERE intent=?")
                         .bind(i.digest()?.hex())

@@ -10,6 +10,7 @@ pub mod github;
 mod identity;
 pub use identity::{Handle, Peer, Scope, Session};
 mod policy;
+mod recovery;
 use latchward_core::*;
 pub use policy::Policy;
 use sqlx::{
@@ -370,6 +371,8 @@ impl Broker {
                 if let (Operation::Deploy(p), Some(key)) = (i.operation(), verifier) {
                     sqlx::query("INSERT INTO rollouts(intent,commit_id,artifact,verifier,phase) VALUES(?,?,?,?,'Approved')")
                     .bind(i.digest()?.hex()).bind(&p.source.commit).bind(p.desired.artifact.hex()).bind(key).execute(&mut *tx).await?;
+                    self.retain_deployment(&mut tx, i, p, key, fence.ok_or(Error::Storage)?)
+                        .await?;
                     self.event(&mut tx, Some(i), "admitted", Decision::Allow)
                         .await?;
                     self.event(&mut tx, Some(i), "approved", Decision::Approved)

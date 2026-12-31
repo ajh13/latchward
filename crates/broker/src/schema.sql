@@ -63,3 +63,7 @@ CREATE TABLE IF NOT EXISTS seals (
 -- Retain generation transitions, including on verified audit restore.
 CREATE INDEX IF NOT EXISTS executor_transitions ON audit(seq)
     WHERE json_extract(event,'$.kind') IN ('executor_lost','executor_replaced');
+-- Broker-local evidence only. No bearer handle or signed ticket.
+CREATE TABLE IF NOT EXISTS recovery (
+    intent TEXT PRIMARY KEY REFERENCES admissions(intent), body BLOB NOT NULL
+);
