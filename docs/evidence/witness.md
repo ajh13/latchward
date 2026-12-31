@@ -313,7 +313,27 @@ write must not manufacture a successful outcome or refund approval.
 [Transition tests](../../crates/broker/src/tests/rollout/immutable.rs)
 reproduce a rejected journal append followed by a restart and an
 attempt to use the same ticket. Only an active Approved row can
-supply a live fence. The executor continues to check delayed tickets.
-The executing audit attempt already commits separately. The rollout
-phase projection still commits after executor access. A failed broker
-commit in that window needs separate D17 evidence.
+initiate a dispatch. The executor continues to check delayed tickets.
+
+## Dispatch commit boundary
+
+A deferred constraint can let the phase update succeed and fail only at
+commit. A pending audit event alone cannot authorize a start in that
+window. Commit Executing before handoff, then recheck current authority
+under the broker writer lock. A crash between those steps must leave a
+held reservation with no way to reconstruct dispatch authority.
+
+The [dispatch regressions](../../crates/broker/src/tests/rollout/immutable.rs)
+cover three boundaries.
+
+- `failed_executing_commit_prevents_executor_start` reproduced one start
+  before the fix. The pending attempt survives. A failed phase commit
+  now leaves Approved and zero starts.
+- `dispatch_rechecks_stop_revocation_and_policy_after_commit` interposes
+  STOP, grant revocation or a changed policy pin before delivery. The
+  final writer lock spans the executor call. This is local fixture
+  behavior only. Revisit the protocol before any RPC.
+- `abandoned_committed_dispatch_cannot_be_recreated` drops the one-use
+  handoff. A retry gets fence zero. Reconciliation returns Unknown
+  and retains the slot. A later failure recording an executor outcome
+  likewise leaves a durable dispatch attempt for lookup.

@@ -382,3 +382,84 @@ async fn ignored_admin_change_cannot_report_success_or_refund_consent() {
     assert_eq!(state, (true, 0));
     refused(&l.b, l.b.simulate_admin(&s, &i).await, Decision::Replay).await;
 }
+
+#[tokio::test]
+async fn failed_executing_commit_prevents_executor_start() {
+    let mut l = lab().await;
+    let i = l.plan(1);
+    let ticket = l.ticket(&i).await;
+    sqlx::raw_sql(
+        "CREATE TABLE missing(id INTEGER PRIMARY KEY);
+         CREATE TABLE interrupted(id INTEGER REFERENCES missing(id) DEFERRABLE INITIALLY DEFERRED);
+         CREATE TRIGGER deferred_failure AFTER UPDATE OF phase ON rollouts
+         WHEN NEW.phase='Executing' BEGIN INSERT INTO interrupted VALUES(1); END;",
+    )
+    .execute(&l.b.pool)
+    .await
+    .unwrap();
+    assert!(matches!(
+        l.sim.execute(&l.b, &i, &ticket).await,
+        Err(Error::Storage)
+    ));
+    assert_eq!(l.sim.controller.executions(), 0);
+    let state: (bool, String) =
+        sqlx::query_as("SELECT active,phase FROM admissions JOIN rollouts USING(intent)")
+            .fetch_one(&l.b.pool)
+            .await
+            .unwrap();
+    assert_eq!(state, (true, "Approved".into()));
+    let log = l.b.timeline().await.unwrap();
+    assert_eq!(log.last().unwrap()["kind"], "executing");
+    assert_eq!(log.last().unwrap()["result"], "Pending");
+}
+
+#[tokio::test]
+async fn dispatch_rechecks_stop_revocation_and_policy_after_commit() {
+    for decision in [Decision::Stopped, Decision::Revoked, Decision::Stale] {
+        let mut l = lab().await;
+        let i = l.plan(1);
+        let ticket = l.ticket(&i).await;
+        let start = l.sim.prepare_start(&l.b, &i, &ticket).await.unwrap();
+        match decision {
+            Decision::Stopped => l.b.stop().await.unwrap(),
+            Decision::Revoked => l.b.revoke(&i.task().grant).await.unwrap(),
+            _ => {
+                sqlx::query("UPDATE control SET policy='changed'")
+                    .execute(&l.b.pool)
+                    .await
+                    .unwrap();
+            }
+        }
+        let result = start.deliver().await;
+        if decision == Decision::Stopped {
+            l.denied(result, "executor_stop").await;
+        } else {
+            refused(&l.b, result, decision).await;
+        }
+        assert_eq!(l.sim.controller.executions(), 0);
+        let state: (bool, String) =
+            sqlx::query_as("SELECT active,phase FROM admissions JOIN rollouts USING(intent)")
+                .fetch_one(&l.b.pool)
+                .await
+                .unwrap();
+        assert_eq!(state, (true, "Executing".into()));
+    }
+}
+
+#[tokio::test]
+async fn abandoned_committed_dispatch_cannot_be_recreated() {
+    let mut l = lab().await;
+    let i = l.plan(1);
+    let ticket = l.ticket(&i).await;
+    l.sim.prepare_start(&l.b, &i, &ticket).await.unwrap();
+    let result = l.sim.execute(&l.b, &i, &ticket).await;
+    l.denied(result, "fence").await;
+    assert_eq!(l.sim.controller.executions(), 0);
+    assert_eq!(l.sim.reconcile(&l.b, &i).await.unwrap(), Phase::Unknown);
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT active FROM admissions")
+            .fetch_one(&l.b.pool)
+            .await
+            .unwrap()
+    );
+}
