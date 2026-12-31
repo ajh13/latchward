@@ -69,7 +69,7 @@ impl Verifier {
         self.checked(prior, request, proof)
             .map(|(verified, _)| verified)
     }
-    fn checked(
+    pub(super) fn checked(
         &self,
         prior: Cursor,
         request: &[u8],

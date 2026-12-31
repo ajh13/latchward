@@ -175,3 +175,4 @@ async fn ignored_queue_insert_is_not_a_commit() {
 }
 
 mod outbox;
+mod receipts;

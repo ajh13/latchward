@@ -24,3 +24,13 @@ CREATE TRIGGER outbox_immutable BEFORE UPDATE ON source_outbox BEGIN SELECT RAIS
 CREATE TRIGGER outbox_unique BEFORE INSERT ON source_outbox
 WHEN EXISTS(SELECT 1 FROM source_outbox WHERE number=NEW.number OR challenge=NEW.challenge OR digest=NEW.digest)
 BEGIN SELECT RAISE(ABORT,'duplicate'); END;
+
+CREATE TABLE source_receipts(
+    number INTEGER PRIMARY KEY REFERENCES source_outbox(number),
+    proof BLOB NOT NULL
+);
+CREATE TRIGGER receipt_permanent BEFORE DELETE ON source_receipts BEGIN SELECT RAISE(ABORT,'permanent'); END;
+CREATE TRIGGER receipt_immutable BEFORE UPDATE ON source_receipts BEGIN SELECT RAISE(ABORT,'immutable'); END;
+CREATE TRIGGER receipt_unique BEFORE INSERT ON source_receipts
+WHEN EXISTS(SELECT 1 FROM source_receipts WHERE number=NEW.number)
+BEGIN SELECT RAISE(ABORT,'duplicate'); END;

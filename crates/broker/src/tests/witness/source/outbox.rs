@@ -1,13 +1,18 @@
 use super::*;
 
-async fn prepare(
+pub(super) async fn prepare(
     publisher: &mut Publisher,
     db: &SqlitePool,
     challenge: u8,
 ) -> std::result::Result<Vec<u8>, Fault> {
     let mut alerts = vec![];
     let result = publisher
-        .prepare(db, id(challenge), |a| alerts.push(*a))
+        .prepare(
+            db,
+            id(challenge),
+            latchward_synthetic::witness::timing::Sample { wall: 12, tick: 12 },
+            |a| alerts.push(*a),
+        )
         .await;
     assert_eq!(
         alerts,
@@ -36,7 +41,7 @@ async fn lost_reply_resends_exact_prefix_even_after_more_commits() {
         assert_eq!(manifest.challenge, id(1));
         assert_eq!(manifest.through.sequence as usize, n.min(MAX_ROWS));
         let proof = witness.channel.submit(&first).await.unwrap();
-        decide(&db, &mut publisher, &[event()], 2).await.unwrap();
+        decide(&db, &mut publisher, &[event()], 12).await.unwrap();
         witness.clock.store(80, SeqCst);
         let retry = prepare(&mut publisher, &db, 2).await.unwrap();
         assert_eq!(retry, first);

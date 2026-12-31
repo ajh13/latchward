@@ -26,11 +26,13 @@ pub enum Credit {
     Retried,
     Duplicate,
 }
+#[derive(Clone, Copy)]
 struct Exchange {
     batch: Digest,
     first: Sample,
     retried: bool,
 }
+#[derive(Clone, Copy)]
 struct Anchor {
     signed: u64,
     upper: u64,
