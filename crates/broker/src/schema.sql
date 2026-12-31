@@ -73,3 +73,9 @@ CREATE TABLE IF NOT EXISTS tickets (
 );
 CREATE TRIGGER IF NOT EXISTS ticket_immutable BEFORE UPDATE ON tickets BEGIN SELECT RAISE(ABORT,'immutable'); END;
 CREATE TRIGGER IF NOT EXISTS ticket_permanent BEFORE DELETE ON tickets BEGIN SELECT RAISE(ABORT,'permanent'); END;
+CREATE TABLE IF NOT EXISTS signed_history (
+    intent TEXT REFERENCES admissions(intent), phase TEXT, proof BLOB NOT NULL,
+    PRIMARY KEY(intent,phase)
+);
+CREATE TRIGGER IF NOT EXISTS proof_immutable BEFORE UPDATE ON signed_history BEGIN SELECT RAISE(ABORT,'immutable'); END;
+CREATE TRIGGER IF NOT EXISTS proof_permanent BEFORE DELETE ON signed_history BEGIN SELECT RAISE(ABORT,'permanent'); END;

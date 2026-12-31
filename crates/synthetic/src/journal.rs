@@ -47,6 +47,10 @@ impl Journal {
         })
     }
 
+    pub(super) fn next_sequence(&self) -> Result<i64, Veto> {
+        self.sequence.checked_add(1).ok_or(Veto::Evidence)
+    }
+
     pub async fn append(
         &mut self,
         state: &State,
@@ -56,7 +60,7 @@ impl Journal {
         if !self.available {
             return Err(Veto::Evidence);
         }
-        let seq = self.sequence.checked_add(1).ok_or(Veto::Evidence)?;
+        let seq = self.next_sequence()?;
         let bytes = canonical(state).map_err(|_| Veto::Evidence)?;
         let msg = message(seq, &self.head, &bytes)?;
         let signature = signer

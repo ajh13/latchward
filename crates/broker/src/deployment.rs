@@ -173,7 +173,7 @@ impl Simulation {
         )?)
     }
 
-    async fn committed(db: &mut Db, id: Digest, msg: &[u8]) -> Result<bool> {
+    pub(super) async fn committed(db: &mut Db, id: Digest, msg: &[u8]) -> Result<bool> {
         Ok(sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM tickets t JOIN audit v ON json_extract(v.event,'$.intent')=t.intent
              WHERE t.intent=? AND t.body=? AND json_extract(v.event,'$.kind')='approved'
@@ -366,79 +366,6 @@ impl Broker {
         tx.commit().await?;
         Err(Error::Refused(Decision::Denied))
     }
-    pub(super) async fn accept(&self, i: &Intent, r: &Signed<Receipt>) -> Result<Phase> {
-        let id = i.digest()?;
-        let mut tx = self.executor_tx(Some(i)).await?;
-        let row:Option<(i64,Vec<u8>,String)>=sqlx::query_as("SELECT a.fence,r.verifier,r.phase FROM admissions a JOIN rollouts r ON a.intent=r.intent JOIN executor_control e ON e.verifier=r.verifier WHERE a.intent=? AND a.active=1").bind(id.hex()).fetch_optional(&mut *tx).await?;
-        let Some((fence, key, prior)) = row else {
-            tx.rollback().await?;
-            return self.veto(i, Veto::Replay).await;
-        };
-        let Operation::Deploy(p) = i.operation() else {
-            return Err(Error::Input);
-        };
-        let body = &r.body;
-        let phase = body.phase;
-        let valid = match phase {
-            Phase::Verifying => {
-                matches!(prior.as_str(), "Approved" | "Executing" | "verifying")
-                    && body.observed == p.desired.artifact
-            }
-            Phase::Committed => {
-                body.observed == p.desired.artifact
-                    && body.health_checks >= i.binding().obligations.health_checks
-            }
-            Phase::RolledBack => body.observed == p.previous.artifact,
-            _ => false,
-        };
-        let msg = canonical(&("receipt-v1", body))?;
-        if !valid
-            || body.intent != id
-            || body.fence != fence
-            || body.at >= i.binding().expires
-            || UnparsedPublicKey::new(&ED25519, key)
-                .verify(&msg, &r.signature)
-                .is_err()
-        {
-            tx.rollback().await?;
-            return self.veto(i, Veto::Signature).await;
-        }
-        if phase == Phase::Verifying && prior == "verifying" {
-            let stored: String = sqlx::query_scalar("SELECT receipt FROM rollouts WHERE intent=?")
-                .bind(id.hex())
-                .fetch_one(&mut *tx)
-                .await?;
-            if stored != hash(&(body, &r.signature))?.hex() {
-                tx.rollback().await?;
-                return self.veto(i, Veto::Evidence).await;
-            }
-            tx.commit().await?;
-            return Ok(phase);
-        }
-        let terminal = phase != Phase::Verifying;
-        let kind = if !terminal {
-            "verifying"
-        } else if phase == Phase::RolledBack {
-            "rolled_back"
-        } else {
-            "committed"
-        };
-        sqlx::query("UPDATE rollouts SET phase=?,receipt=? WHERE intent=?")
-            .bind(kind)
-            .bind(hash(&(body, &r.signature))?.hex())
-            .bind(id.hex())
-            .execute(&mut *tx)
-            .await?;
-        if terminal {
-            sqlx::query("UPDATE admissions SET active=0 WHERE intent=?")
-                .bind(id.hex())
-                .execute(&mut *tx)
-                .await?;
-        }
-        self.event(&mut tx, Some(i), kind, Decision::Allow).await?;
-        tx.commit().await?;
-        Ok(phase)
-    }
     /// A separate simulated administrative namespace. No mutation of live policy or inventory.
     pub async fn simulate_admin(&self, s: &Session, i: &Intent) -> Result<()> {
         let Operation::Admin { action, change, .. } = i.operation() else {
@@ -619,7 +546,9 @@ impl Simulation {
             }
         };
         let observed = proof.body.observed;
-        if proof.body.reservation != body
+        if proof.body.sequence <= 1
+            || proof.body.at > b.now()
+            || proof.body.reservation != body
             || observed.broker != issuer
             || observed.executor != Digest::of(&self.verifier)
             || observed.epoch > ack
