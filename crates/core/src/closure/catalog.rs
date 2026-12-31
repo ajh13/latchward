@@ -48,6 +48,22 @@ impl Catalog {
             Ok(())
         };
         for a in mappings {
+            // A content address is final. An inventory name may resolve to
+            // a controller, but cannot silently change its required access.
+            if matches!(
+                a.from.kind,
+                Kind::Artifact
+                    | Kind::Configuration
+                    | Kind::Mount
+                    | Kind::Data
+                    | Kind::SecretReference
+                    | Kind::Port
+                    | Kind::Route
+            ) || (a.from.kind != a.to.kind
+                && (a.from.kind, a.to.kind) != (Kind::Service, Kind::Controller))
+            {
+                return Err(Error::Scope);
+            }
             register(&a.from, a.sensitivity)?;
             if aliases.insert(a.from.clone(), a).is_some() {
                 return Err(Error::Scope);
@@ -56,7 +72,9 @@ impl Catalog {
         let mut destinations = BTreeSet::new();
         for (visit, rules) in entries {
             register(&visit.resource, rules.sensitivity)?;
-            if rules.effects.is_empty()
+            if (visit.action == Action::Dependency
+                && rules.effects != seed::access(visit.resource.kind))
+                || rules.effects.is_empty()
                 || aliases.contains_key(&visit.resource)
                 || rules
                     .outbound
@@ -107,7 +125,7 @@ impl Catalog {
         }
 
         let digest = hash(&(
-            "catalog-v1",
+            "catalog-v2",
             publisher,
             version,
             rows.iter().collect::<Vec<_>>(),
@@ -132,7 +150,7 @@ impl Catalog {
         self.publisher
     }
 
-    pub fn resolve(&self, root: Visit, tier: Tier) -> Result<Resolution, Error> {
+    pub(super) fn resolve(&self, root: Visit, tier: Tier) -> Result<Resolution, Error> {
         super::resolve(root, tier, |key| {
             let Some(a) = self.aliases.get(&key.resource) else {
                 return self.rows.get(key).cloned();

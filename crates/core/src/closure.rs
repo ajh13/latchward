@@ -1,6 +1,7 @@
 //! D18. Pure resolution over a pinned, trusted source. No wire decoder
 //! and no authority to execute, including for complete graphs.
 pub mod catalog;
+pub mod seed;
 use crate::{Digest, Effects, Error, Lane, Tier, Verb, classify};
 use serde::Serialize;
 use std::{
@@ -19,6 +20,10 @@ pub enum Kind {
     Environment,
     Artifact,
     Configuration,
+    Mount,
+    SecretReference,
+    Port,
+    Route,
     Data,
     Identity,
     Workflow,
@@ -33,9 +38,14 @@ pub struct Resource {
     pub generation: u32,
 }
 #[derive(Clone, PartialEq, Eq, Ord, PartialOrd, Serialize)]
+pub enum Action {
+    Operation(Verb),
+    Dependency,
+}
+#[derive(Clone, PartialEq, Eq, Ord, PartialOrd, Serialize)]
 pub struct Visit {
     pub resource: Resource,
-    pub verb: Verb,
+    pub action: Action,
     pub input: Digest,
 }
 
@@ -80,7 +90,7 @@ pub enum Sensitivity {
     Protected,
     ControlPlane,
 }
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Harm {
     None,
     Disruption,
@@ -102,7 +112,7 @@ impl Rules {
             links.len() == 1 && links.first().is_some_and(|link| link.flow == Flow::Alias)
         })
     }
-    fn floor(&self, tier: Tier, verb: Verb) -> Lane {
+    fn floor(&self, tier: Tier, action: &Action) -> Lane {
         let sensitivity = match self.sensitivity {
             Sensitivity::Ordinary => Lane::Green,
             Sensitivity::Protected => Lane::Yellow,
@@ -113,9 +123,19 @@ impl Rules {
             Harm::Disruption => Lane::Yellow,
             Harm::Irreversible | Harm::Destructive => Lane::Red,
         };
-        classify(tier, verb, &self.effects)
-            .max(sensitivity)
-            .max(harm)
+        match action {
+            Action::Operation(verb) => classify(tier, *verb, &self.effects),
+            Action::Dependency => crate::effect_floor(
+                if tier == Tier::Restricted {
+                    Lane::Yellow
+                } else {
+                    Lane::Green
+                },
+                &self.effects,
+            ),
+        }
+        .max(sensitivity)
+        .max(harm)
     }
 }
 
@@ -139,7 +159,7 @@ impl Graph {
     }
     pub fn requires_self_deploy(&self) -> bool {
         self.nodes.iter().any(|n| {
-            n.key.verb == Verb::Deploy
+            n.key.action == Action::Operation(Verb::Deploy)
                 && (n.key.resource.kind == Kind::Controller
                     || n.rules.sensitivity == Sensitivity::ControlPlane)
         })
@@ -228,15 +248,18 @@ fn resolve(
     let mut nodes: Vec<_> = found
         .into_iter()
         .map(|(key, rules)| Node {
-            floor: rules.floor(tier, key.verb),
+            floor: rules.floor(tier, &key.action),
             key,
             rules,
         })
         .collect();
-    let paths = reachability(&nodes)?;
+    let mut paths = reachability(&nodes, false)?;
     if exceeds_depth(&paths) {
         return Ok(Resolution::Unmodeled(Unmodeled::Depth));
     }
+    // Containment also carries sensitivity back to the member. This
+    // reverse classification edge cannot shorten the actual depth.
+    paths = reachability(&nodes, true)?;
     for (from, row) in paths.iter().enumerate() {
         let inherited = nodes[from].floor;
         for (to, reachable) in nodes.iter_mut().zip(row) {
@@ -247,7 +270,7 @@ fn resolve(
     }
     let lane = nodes.iter().map(|n| n.floor).max().ok_or(Error::Scope)?;
     Ok(Resolution::Complete(Graph {
-        resolver: 1,
+        resolver: 2,
         root,
         nodes,
         lane,
@@ -255,7 +278,7 @@ fn resolve(
 }
 
 // At most 64² booleans. Keep all typed links on the original nodes.
-fn reachability(nodes: &[Node]) -> Result<Vec<Vec<bool>>, Error> {
+fn reachability(nodes: &[Node], floors: bool) -> Result<Vec<Vec<bool>>, Error> {
     let mut paths = vec![vec![false; nodes.len()]; nodes.len()];
     for (i, n) in nodes.iter().enumerate() {
         paths[i][i] = true;
@@ -264,6 +287,9 @@ fn reachability(nodes: &[Node]) -> Result<Vec<Vec<bool>>, Error> {
                 .binary_search_by(|v| v.key.cmp(&link.to))
                 .map_err(|_| Error::Scope)?;
             paths[i][j] = true;
+            if floors && matches!(link.flow, Flow::Member | Flow::Alias) {
+                paths[j][i] = true;
+            }
         }
     }
     for k in 0..nodes.len() {

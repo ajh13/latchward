@@ -12,7 +12,7 @@ fn key(n: u32) -> Visit {
             id: n.to_string(),
             generation: 1,
         },
-        verb: Verb::Deploy,
+        action: Action::Operation(Verb::Deploy),
         input: hash(&n).unwrap(),
     }
 }
@@ -345,4 +345,75 @@ fn control_plane_alias_cannot_shed_self_deploy_on_an_ordinary_destination() {
     let c = catalog(vec![row(1, [])], vec![mapping]).unwrap();
     let g = complete(c.resolve(via(0, 1), Tier::Enrolled).unwrap());
     assert!(g.requires_self_deploy());
+}
+
+#[test]
+fn dependency_alias_cannot_substitute_content_or_access_kind() {
+    for (from, to) in [
+        (Kind::Mount, Kind::Service),
+        (Kind::Artifact, Kind::Artifact),
+    ] {
+        let mut mapping = alias(0, 1);
+        mapping.from.kind = from;
+        mapping.to.kind = to;
+        let end = Visit {
+            resource: mapping.to.clone(),
+            action: Action::Dependency,
+            input: key(1).input,
+        };
+        let rules = Rules {
+            effects: [Effect::Read].into(),
+            ..fact()
+        };
+        assert!(
+            Catalog::new(
+                hash(&"publisher").unwrap(),
+                1,
+                vec![(end, rules)],
+                vec![mapping]
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn environment_floor_returns_through_membership_alias() {
+    let mut a = alias(1, 2);
+    a.from.kind = Kind::Environment;
+    a.to.kind = Kind::Environment;
+    let environment = Visit {
+        action: Action::Dependency,
+        resource: a.to.clone(),
+        input: key(2).input,
+    };
+    let member = Link {
+        to: Visit {
+            resource: a.from.clone(),
+            ..environment.clone()
+        },
+        flow: Flow::Member,
+        ..edge(1)
+    };
+    let root = Rules {
+        outbound: Some([member].into()),
+        ..fact()
+    };
+    let target = Rules {
+        effects: [Effect::Read].into(),
+        sensitivity: Sensitivity::Protected,
+        ..fact()
+    };
+    let c = Catalog::new(
+        hash(&"publisher").unwrap(),
+        1,
+        vec![(key(0), root), (environment, target)],
+        vec![a],
+    )
+    .unwrap();
+    let g = complete(c.resolve(key(0), Tier::Enrolled).unwrap());
+    assert_eq!(
+        g.nodes().iter().find(|n| n.key == key(0)).unwrap().floor,
+        Lane::Yellow
+    );
 }
