@@ -351,3 +351,71 @@ async fn successor_requires_a_fresh_task_after_resume() {
     assert!(ticket.body.epoch > stale.task().epoch);
     assert_eq!(l.sim.controller.executions(), 1);
 }
+
+#[tokio::test]
+async fn fresh_assertion_after_another_ceremony_is_audited_replay() {
+    let l = lab().await;
+    revoke(&l).await;
+    let c = Candidate::propose(&l.b, snapshot()).await.unwrap();
+    let (r, mut key) = ceremony(&l, c.request());
+    let digest = c.request().digest().unwrap().hex();
+    let options = r
+        .start(Action::Approve, &digest, &r.target())
+        .await
+        .unwrap();
+    attest(&l, &c).await;
+    let fresh = key.do_authentication(origin(), options).unwrap();
+    assert_eq!(
+        r.finish(Action::Approve, &digest, &fresh).await.unwrap(),
+        Decision::Replay
+    );
+    let events = l.b.timeline().await.unwrap();
+    assert_eq!(events.last().unwrap()["kind"], "attestation_rejected");
+    assert_eq!(events.last().unwrap()["result"], "Replay");
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["kind"] == "revocation_attested")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn missing_authority_spends_review_and_requires_fresh_candidate() {
+    let l = lab().await;
+    revoke(&l).await;
+    let c = Candidate::propose(&l.b, snapshot()).await.unwrap();
+    attest(&l, &c).await;
+    let old = c.request().clone();
+    let dir = l.dir.path();
+    let path = dir.join(format!("fixture-{}.db", l.sim.generation().unwrap().hex()));
+    let offline = dir.join("offline");
+    std::fs::rename(&path, &offline).unwrap();
+    assert!(matches!(
+        c.install(&l.b, &dir.join("failed")).await,
+        Err(Error::Refused(Decision::Denied))
+    ));
+    let log = l.b.timeline().await.unwrap();
+    assert_eq!(log[log.len() - 2]["kind"], "replacement_reserved");
+    assert_eq!(log.last().unwrap()["kind"], "replacement_rejected");
+    std::fs::rename(&offline, &path).unwrap();
+    let (r, _) = ceremony(&l, &old);
+    assert!(matches!(
+        r.start(Action::Approve, &old.digest().unwrap().hex(), &r.target())
+            .await,
+        Err(Error::Refused(Decision::Replay))
+    ));
+    assert_eq!(
+        l.b.timeline().await.unwrap().last().unwrap()["result"],
+        "Replay"
+    );
+    let fresh = Candidate::propose(&l.b, snapshot()).await.unwrap();
+    assert_ne!(old.successor, fresh.request().successor);
+    attest(&l, &fresh).await;
+    fresh.install(&l.b, &dir.join("fresh")).await.unwrap();
+    assert_eq!(
+        l.b.timeline().await.unwrap().last().unwrap()["kind"],
+        "executor_replaced"
+    );
+}

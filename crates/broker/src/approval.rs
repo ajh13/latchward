@@ -124,7 +124,7 @@ impl Review {
     async fn status(&self, db: &mut Db) -> Result<Decision> {
         let i = match &self.subject {
             Subject::Intent(i) => i,
-            Subject::Attestation(a) => return a.status(&self.broker, db).await,
+            Subject::Attestation(a) => return a.review_status(&self.broker, db).await,
         };
         let b = &self.broker;
         let mut d = b.check(db, i).await?;

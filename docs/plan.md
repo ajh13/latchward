@@ -14,8 +14,24 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   verify revocation and passkey attestation before the pinned generation
   changes. Prior Unknown slots stay held. Broker loss requires fresh
   enrollment and grants.
+- [x] **Generation audit follow-ups** · Retain historical revocation proof
+  across binding changes. Audit repeat reads. Verify delayed fence and
+  seal rejection, independent ceremony replay and spent-review recovery.
 - [ ] **Recovery scheduling and attested closure** · Bound repair attempts
   and incident escalation. Never release on timeout.
+
+## Remaining v0.2 queue
+
+1. [D17](decisions/0017-stop-reconciliation.md) restart scanning, bounded
+   repair, incident visibility, independently attested Unknown closure and
+   repeat-review interlock. Verify crash boundaries before marking complete.
+2. [D18](decisions/0018-effect-closure.md) synthetic effect closure,
+   permits and schema migration. Coordinate the rollback floor with D19.
+3. [D19](decisions/0019-audit-custody.md) synthetic custody and recovery.
+4. GitHub handoff STOP design. The broker still releases its writer before
+   the fake send. Require operator approval and a merged design before code.
+5. Review dependency updates and reconcile final gates, evidence and CI.
+   Keep deferred operator decisions and the phone gate separate.
 
 ## Historical roadmap
 

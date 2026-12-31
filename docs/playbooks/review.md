@@ -9,6 +9,7 @@ Trace one permitted request and one denial from raw bytes to the final response.
 | Approval | Compare what the operator sees with the canonical intent and actual dispatch. Change a head, digest, secret version or obligation and try the original approval twice. |
 | Time of check versus use | Pause between resolution, admission and execution. Revoke, advance STOP, move inventory or compete for the same slot. Identify the lock boundary and the last verifier. |
 | Side effects and recovery | Fail the audit append before access. Lose the receipt after dispatch. Check that rollback stays bound and no ambiguous write is retried or silently unlocked. |
+| Commit races | Change the binding between the external commit and the outcome audit. Recover the original proof without repeating the effect. Check that an idempotent repeat leaves an audit record. |
 | Disclosure | Follow untrusted text and a synthetic secret sentinel through errors, Debug output, traces, UI, exported evidence and results. Verify filtering before release. |
 | Investigation | Reconstruct decisions, denials, versions, receipt evidence and unknowns from the export. Distinguish an attempted dispatch from a confirmed effect. |
 
