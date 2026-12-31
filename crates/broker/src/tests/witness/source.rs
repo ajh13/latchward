@@ -173,3 +173,5 @@ async fn ignored_queue_insert_is_not_a_commit() {
     assert_eq!(publisher.tip(), start().tip);
     assert_eq!(counts(&db).await, (0, 0));
 }
+
+mod outbox;

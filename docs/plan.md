@@ -116,8 +116,11 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] [D17 dispatch durability](evidence/witness.md#dispatch-commit-boundary)
   commits Executing before handoff and rechecks authority under the
   final writer lock. Exercise deferred commit failure and lost delivery.
-- [ ] Persist the exact outstanding batch and atomic receipt cursor. Integrate
-  safe producers, negotiation, delivery, lag and Red custody, then restore.
+- [x] [Outstanding delivery](evidence/witness.md#outstanding-delivery) ·
+  Commit exact request bytes before send and replay them after reply loss.
+- [ ] Persist the verified receipt and advance the cursor atomically.
+  Integrate safe producers, negotiation, delivery, lag and Red custody,
+  then restore. Test source restart with independent pins.
 
 ## Remaining v0.2 queue
 
