@@ -111,6 +111,9 @@ impl Monitor {
     }
 }
 impl Recording {
+    pub(in crate::witness) fn identity(&self) -> Result<Digest, Fault> {
+        self.monitor.pins.identity()
+    }
     pub fn head(&self) -> Head {
         self.head
     }

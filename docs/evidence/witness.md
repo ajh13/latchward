@@ -426,3 +426,34 @@ run, exclusive writer and independent incident status. The pin cannot
 resolve an ambiguous local commit, joint rollback or a lost clock.
 No process-death recovery of that owner, monitor agreement, application
 access decision or automatic quarantine exit is proven.
+
+## Monitored delivery attempt
+
+A source can have a valid signed checkpoint even when the monitor
+observes a different signed checkpoint at the same position. Report a
+successful attempt only after the exact bytes committed by the publisher
+match the independently read copy and the monitor records the match.
+Check recipient identity before disclosing the request. Keep witness
+submission outside the source transaction. A lost reply must leave one
+retryable request and an independent failure record.
+
+[Attempt tests](../../crates/broker/src/tests/witness/source/delivery.rs)
+use a [fixture coordinator](../../crates/synthetic/src/witness/delivery.rs)
+with one provisioned append handle and a separate recording monitor.
+
+- `wrong_witness_pin_never_receives_metadata` checks identity before
+  disclosure and verifies zero witness ingress.
+- `monitored_delivery_survives_offline_and_lost_reply` verifies the
+  independent retry record, one stored copy and subsequent catch-up.
+- `forked_independent_copy_blocks_success_after_source_commit` compares
+  two valid signatures over the same range with different times. Retain
+  both proof digests and the previous independently confirmed position.
+- `delivery_refuses_credit_if_either_local_commit_fails` permits exact
+  retransmission after a failed source write. Losing the monitor commit
+  leaves an open attempt and blocks further delivery through this handle.
+
+An incident callback reports each failure to the fixture owner.
+Cancellation leaves the coordinator blocked. A source cursor or local
+backlog status alone cannot establish monitored custody. This synchronous
+fixture does not schedule delivery, persist independent notifications,
+repair interrupted monitor history or authorize application access.

@@ -132,6 +132,9 @@ pub struct AppendOnly {
     clock: Box<dyn Fn() -> u32 + Send + Sync>,
 }
 impl AppendOnly {
+    pub(super) fn identity(&self) -> Result<Digest, Fault> {
+        self.pins.identity()
+    }
     /// Provision a new isolated fixture. Never initialize over an existing stream.
     pub async fn create(
         path: &Path,
