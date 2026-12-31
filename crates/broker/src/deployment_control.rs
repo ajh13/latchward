@@ -166,18 +166,25 @@ impl Broker {
                 (false, 0)
             }
         };
-        let bound = sqlx::query("UPDATE executor_control SET target_paused=?,receipt=NULL")
+        // A skipped update does not prove that no executor is enrolled.
+        let bound: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM executor_control WHERE id=1)")
+                .fetch_one(&mut *db)
+                .await?;
+        if bound {
+            sqlx::query(
+                "UPDATE executor_control SET target_paused=?,receipt=NULL WHERE id=1 RETURNING 1",
+            )
             .bind(pause)
-            .execute(&mut *db)
-            .await?
-            .rows_affected()
-            != 0;
+            .fetch_one(&mut *db)
+            .await?;
+        }
         sqlx::query(
-            "UPDATE control SET paused=?,epoch=max(epoch,?,coalesce((SELECT acknowledged FROM executor_control),0))+1"
+            "UPDATE control SET paused=?,epoch=max(epoch,?,coalesce((SELECT acknowledged FROM executor_control),0))+1 WHERE id=1 RETURNING 1"
         )
             .bind(pause || bound)
             .bind(floor)
-            .execute(db)
+            .fetch_one(db)
             .await?;
         Ok(if bound {
             Decision::Pending
@@ -304,9 +311,9 @@ impl Simulation {
             tx.commit().await?;
             return Err(Error::Refused(Decision::Denied));
         }
-        sqlx::query("UPDATE control SET paused=?")
+        sqlx::query("UPDATE control SET paused=? WHERE id=1 RETURNING 1")
             .bind(paused)
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
         let kind = if paused {
             "stop_effective"

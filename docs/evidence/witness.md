@@ -278,3 +278,21 @@ task charge and success event must all roll back. A subsequent successful
 reservation still consumes the approval exactly once. Preserve storage
 failures as unavailable, with no claim that issuance or revocation
 succeeded. This does not resolve GitHub handoff atomicity.
+
+## Required control changes
+
+Distinguish an unbound broker from a bound executor whose target update
+was skipped. Check binding under the same writer lock before changing
+the target. A skipped epoch advance, target or pause flag must never
+produce a successful control event. If only the executor committed the
+fence, retain the broker request for exact resynchronization. Restore
+must verify that no active grant remains. A failed generation swap
+retains the old pins, quarantine and spent attestation.
+
+[Control tests](../../crates/broker/src/tests/quarantine.rs) require
+a storage error without false success and verify resynchronization.
+A failed STOP request leaves the prior committed state in force.
+A failed restore must not be served as a recovered store.
+[Replacement tests](../../crates/broker/src/tests/rollout/replacement.rs)
+require the exact old issuer, verifier and epoch if either swap write
+was skipped. The new local candidate remains unbound.

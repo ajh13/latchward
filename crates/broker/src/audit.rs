@@ -193,6 +193,13 @@ impl Broker {
         sqlx::query("UPDATE grants SET active=0")
             .execute(&mut *tx)
             .await?;
+        // Zero grants is valid. A partial disable must fail the entire restore.
+        if sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM grants WHERE active<>0)")
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            return Err(Error::Storage);
+        }
         self.event(&mut tx, None, "restore", Decision::Stopped)
             .await?;
         tx.commit().await?;
