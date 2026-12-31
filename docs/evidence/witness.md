@@ -251,3 +251,22 @@ The source models storage only. It relies on a trusted producer for
 event meaning, independent opaque identifiers and the tick immediately
 before commit. The existing broker still writes its legacy audit rows.
 No cutover, schema upgrade, active delivery or end-to-end gate credit.
+
+## Ignored evidence writes
+
+A synthetic SQLite fault can skip an insert and return success. Require
+a row for every mandatory audit or proof append. Drop the transaction
+if a row is missing. A failed audit cannot certify its own failure.
+Require an explicit storage error, unchanged history and no access
+or slot release. If the independent executor fails to retain a service
+observation, the broker can still audit that denial.
+
+[Broker and executor cases](../../crates/broker/src/tests/rollout/immutable.rs)
+cover reservation state, ticket and recovery records, local audit,
+export, start observation, seal and signed terminal proof. The journal
+already checks the affected row count. The [witness test](../../crates/broker/src/tests/witness.rs)
+requires custody and ingress together before returning a receipt.
+The [transport test](../../crates/broker/src/tests/witness/history.rs)
+blocks an unrecorded attempt without moving the monitor pin. These
+tests inject a skipped write in a disposable database. They do not
+prove isolation from a malicious database administrator.

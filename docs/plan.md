@@ -102,8 +102,10 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   against the verified monitor position.
 - [x] [Source transaction](evidence/witness.md#source-transaction) · Roll
   back the whole fixture decision on schema or queue insertion failure.
-- [ ] Exercise successful SQL statements that insert zero evidence rows.
-  Check durable custody, monitor, broker and executor writes before credit.
+- [x] [Ignored inserts](evidence/witness.md#ignored-evidence-writes) ·
+  Require each audit, custody, monitor, ticket and receipt row.
+- [ ] Apply zero-row tests to required authority state changes. Verify
+  task and grant debits, approval spend, idempotency and control writes.
 - [ ] Persist the exact outstanding batch and atomic receipt cursor. Integrate
   safe producers, negotiation, delivery, lag and Red custody, then restore.
 

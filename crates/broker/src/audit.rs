@@ -23,12 +23,12 @@ async fn extend(db: &mut Db, rows: &[Entry]) -> Result<()> {
         return Err(Error::Audit);
     }
     for (n, body, prev, digest) in rows.iter().skip(prefix.len()) {
-        sqlx::query("INSERT INTO audit VALUES(?,?,?,?)")
+        sqlx::query("INSERT INTO audit VALUES(?,?,?,?) RETURNING 1")
             .bind(n)
             .bind(body)
             .bind(prev)
             .bind(digest)
-            .execute(&mut *db)
+            .fetch_one(&mut *db)
             .await?;
     }
     Ok(())
@@ -129,12 +129,12 @@ impl Broker {
         let n = n.checked_add(1).ok_or(Error::Audit)?;
         let body = String::from_utf8(canonical(&data)?).map_err(|_| Error::Audit)?;
         let digest = hash(&(n, &body, &prev))?.hex();
-        sqlx::query("INSERT INTO audit VALUES(?,?,?,?)")
+        sqlx::query("INSERT INTO audit VALUES(?,?,?,?) RETURNING 1")
             .bind(n)
             .bind(body)
             .bind(prev)
             .bind(digest)
-            .execute(db)
+            .fetch_one(db)
             .await?;
         Ok(())
     }
