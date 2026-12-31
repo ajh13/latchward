@@ -13,7 +13,7 @@ pub(super) async fn schema(db: &mut SqliteConnection) -> Result<Digest, Fault> {
 }
 
 impl Verifier {
-    pub(super) fn identity(&self) -> Result<Digest, Fault> {
+    pub(in crate::witness) fn identity(&self) -> Result<Digest, Fault> {
         hash(&(
             "witness-identity-v1",
             self.stream,

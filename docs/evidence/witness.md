@@ -115,6 +115,38 @@ full replay. The monitor retains the matched bytes, alert and conflict
 digests in memory for this fixture. It has no reset or release operation.
 
 The harness supplies the reported confirmation. Capturing the actual
-broker cursor commit, durable monitor history, independent notification,
-freshness and broker enforcement remain open. A matching pair alone
-cannot authorize dispatch.
+broker cursor commit, independent notification, freshness and broker
+enforcement remain open. A matching pair alone cannot authorize dispatch.
+
+## Monitor transport history
+
+The last signed receipt alone cannot show a lost reply, downtime or
+a retry. Keep the monitor's transport history in a separate SQLite
+file, outside the broker and witness. Hash each position, previous
+commitment and typed record under the provisioned witness identity.
+The fixture owner retains the expected head separately.
+
+Persist the attempt before sending. After a failure keep the same batch
+pending. A confirmed checkpoint requires the matching open attempt and
+the independent comparison. A repeat confirmation of the last match
+never advances the witness cursor. Record alerts separately from the
+replicated security stream. Avoid raw request bytes, error strings and
+unverified receipts. Test missing earlier attempts with a valid tail.
+
+A monitor storage error or interrupted recording can leave uncertainty
+about the last commit. Stop issuing acknowledgements, report the gap
+outside the failed log and retain the last confirmed history pin.
+
+[Transport cases](../../crates/broker/src/tests/witness/history.rs)
+exercise the recording handle with a new fixture before first delivery.
+The owner must keep both provisioning and the independent head outside
+the worker. A contiguous position check and the expected last link
+guard each append. A failed or cancelled write blocks this handle. A
+failure to record returns an explicit outage to the owner. The tests
+retain the independent pin in memory. Full replay, outage notification,
+attempt timing and recovery still need evidence. No broker gate consumes
+the cursor yet. Position zero has no signed checkpoint.
+
+The fixture owner must withhold the sole append handle until provisioning
+finishes. Refuse a new monitor log if witness ingress or custody already
+exists. Preserve existing witness evidence for investigation.
