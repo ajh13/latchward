@@ -157,3 +157,4 @@ async fn legacy_policy_pin_survives_scoped_diagnostics() {
 }
 
 mod capability;
+mod containment;
