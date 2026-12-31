@@ -126,7 +126,7 @@ impl Broker {
     }
 
     async fn findings(&self, db: &mut Db, id: Digest) -> Result<Option<Findings>> {
-        let row=sqlx::query(
+        let row = sqlx::query(
             "SELECT c.body,a.slot,a.fence,r.commit_id,r.artifact,r.verifier,r.phase,r.receipt,
                     json_extract(v.event,'$.issuer') AS issuer,
                     json_extract(v.event,'$.recovery') AS pin,
@@ -137,9 +137,13 @@ impl Broker {
              FROM admissions a JOIN recovery c USING(intent) JOIN rollouts r USING(intent)
              JOIN audit v ON json_extract(v.event,'$.intent')=a.intent
              WHERE a.active AND a.intent=? AND json_extract(v.event,'$.kind')='approved'
-             AND NOT EXISTS(SELECT 1 FROM audit x WHERE json_extract(x.event,'$.kind')='unknown_closed'
-                 AND json_extract(x.event,'$.intent')=a.intent)"
-        ).bind(id.hex()).fetch_optional(&mut *db).await?;
+             AND NOT EXISTS(SELECT 1 FROM audit x WHERE json_extract(x.event,'$.kind')
+                 IN ('unknown_closed','committed','rolled_back','never_started')
+                 AND json_extract(x.event,'$.intent')=a.intent)",
+        )
+        .bind(id.hex())
+        .fetch_optional(&mut *db)
+        .await?;
         let Some(row) = row else { return Ok(None) };
         let Ok(i) = recovery::decode(&row, id) else {
             return Ok(None);

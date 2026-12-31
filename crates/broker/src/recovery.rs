@@ -197,6 +197,9 @@ pub(super) fn decode(row: &sqlx::sqlite::SqliteRow, id: Digest) -> Result<Intent
 impl Simulation {
     /// Read durable evidence or request a STOP seal. Never retry a start.
     pub async fn repair(&mut self, b: &Broker, id: Digest) -> Result<Phase> {
+        if let Some(phase) = b.signed_outcome(id).await? {
+            return Ok(phase);
+        }
         let i = b.recovered_intent(id).await?;
         b.phase(&i, Phase::Unknown).await?;
         let tx = self.bound_tx(b, Some(&i)).await?;

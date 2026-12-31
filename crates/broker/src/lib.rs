@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 pub mod approval;
 mod audit;
-pub use audit::inspect;
+pub use audit::{Terminal, inspect};
 pub mod deployment;
 mod deployment_control;
 pub mod replacement;

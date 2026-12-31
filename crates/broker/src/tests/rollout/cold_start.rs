@@ -139,6 +139,7 @@ struct Probe {
     fence: i64,
     signature: Vec<u8>,
     healthy: Option<bool>,
+    finalize: bool,
 }
 
 impl Probe {
@@ -213,7 +214,16 @@ impl Probe {
         )
         .await
         .unwrap();
-        if let Some(healthy) = self.healthy {
+        if self.finalize {
+            assert_eq!(
+                sim.repair(&b, id).await.unwrap(),
+                if self.healthy.unwrap() {
+                    Phase::Committed
+                } else {
+                    Phase::RolledBack
+                }
+            );
+        } else if let Some(healthy) = self.healthy {
             assert_eq!(
                 sim.controller.receipt(id).unwrap().body.phase,
                 Phase::Verifying
@@ -270,6 +280,7 @@ async fn process_exit_recovers_once() {
             fence: ticket.body.fence,
             signature: ticket.signature,
             healthy: None,
+            finalize: false,
         };
         drop(l.sim);
         let dir = l.dir.path();
@@ -321,5 +332,119 @@ async fn process_exit_recovers_once() {
                 .await
                 .unwrap()
         );
+    }
+}
+
+#[tokio::test]
+async fn process_exit_after_broker_commit_is_read_only() {
+    for healthy in [true, false] {
+        let l = fixture().await;
+        let i = l.plan(1);
+        let ticket = l.ticket(&i).await;
+        let principal = &i.task().principal;
+        let mut probe = Probe {
+            head: l.sim.controller.checkpoint().unwrap(),
+            task_id: principal.task.clone(),
+            sender: principal.sender,
+            fence: ticket.body.fence,
+            signature: ticket.signature,
+            healthy: None,
+            finalize: false,
+        };
+        let dir = l.dir.path();
+        drop(l.sim);
+        l.b.pool.close().await;
+        probe.head = probe.run(dir).0;
+        probe.healthy = Some(healthy);
+        let outcome = probe.run(dir);
+        probe.head = outcome.0;
+        probe.finalize = true;
+        assert_eq!(probe.run(dir), outcome);
+        l.clock.store(17, SeqCst);
+        let b = broker(&dir.join("state"), PERMIT, l.clock.clone()).await;
+        let log = b.timeline().await.unwrap();
+        assert_eq!(log.last().unwrap()["kind"], "reconciled");
+        let expected = if healthy {
+            Terminal::Committed
+        } else {
+            Terminal::RolledBack
+        };
+        for _ in 0..2 {
+            assert_eq!(
+                b.terminal(i.digest().unwrap()).await.unwrap(),
+                Some(expected)
+            );
+        }
+        assert_eq!(b.timeline().await.unwrap(), log);
+        assert_eq!(log.iter().filter(|e| e["kind"] == "admission").count(), 1);
+        assert_eq!(log.iter().filter(|e| e["kind"] == "verifying").count(), 1);
+    }
+}
+
+#[tokio::test]
+async fn restart_before_signing_and_after_interrupted_seal_never_reissues() {
+    let mut l = fixture().await;
+    l.sim.controller.snapshot.restart = true;
+    let i = l.plan(5);
+    approve(l.b.clone(), &i).await;
+    // Stop immediately after the real reservation commit, before signing.
+    let (_, fence) =
+        l.b.admit_for(l.session.task(), &i, Some(&l.sim.verifier))
+            .await
+            .unwrap();
+    assert!(fence.is_some());
+    let mut head = l.sim.controller.checkpoint().unwrap();
+    let original = l.sim.controller.snapshot.clone();
+    let dir = l.dir.path();
+    let id = i.digest().unwrap();
+    drop(l.sim);
+    l.b.pool.close().await;
+    for interrupted in [true, false] {
+        let b = broker(&dir.join("state"), PERMIT, l.clock.clone()).await;
+        let mut sim = Simulation::recover(
+            &b,
+            &i,
+            original.clone(),
+            &dir.join("executor.db"),
+            issuer(),
+            identity(),
+            head,
+        )
+        .await
+        .unwrap();
+        assert_eq!(b.terminal(id).await.unwrap(), None);
+        if interrupted {
+            assert_eq!(sim.repair(&b, id).await.unwrap(), Phase::Unknown);
+            b.stop().await.unwrap();
+            sim.sync_control(&b).await.unwrap();
+            sqlx::raw_sql("CREATE TRIGGER fail_response BEFORE INSERT ON audit WHEN json_extract(NEW.event,'$.kind')='never_started' BEGIN SELECT RAISE(ABORT,'offline'); END;").execute(&b.pool).await.unwrap();
+            assert!(matches!(sim.repair(&b, id).await, Err(Error::Storage)));
+            head = sim.controller.checkpoint().unwrap();
+        } else {
+            sqlx::query("DROP TRIGGER fail_response")
+                .execute(&b.pool)
+                .await
+                .unwrap();
+            assert_eq!(sim.repair(&b, id).await.unwrap(), Phase::Aborted);
+            assert_eq!(b.terminal(id).await.unwrap(), Some(Terminal::NeverStarted));
+            assert_eq!(sim.controller.checkpoint().unwrap(), head);
+        }
+        assert_eq!(sim.controller.executions(), 0);
+        assert!(
+            sqlx::query_scalar::<_, bool>("SELECT spent FROM approvals")
+                .fetch_one(&b.pool)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            b.timeline()
+                .await
+                .unwrap()
+                .iter()
+                .filter(|e| e["kind"] == "admission")
+                .count(),
+            1
+        );
+        b.pool.close().await;
     }
 }

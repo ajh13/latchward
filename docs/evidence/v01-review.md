@@ -346,3 +346,13 @@ Verify the health decision against the required checks and start time.
 A contradictory signed result or locally changed prior phase must retain
 the slot. A missed start must be verified and recorded with the terminal
 outcome in one broker transaction, without another effect.
+
+### Lost broker response
+
+A private operator may read an exact final disposition from the verified
+audit history by reservation digest. Distinguish a signed outcome from an
+operator attestation. Missing terminal evidence remains unresolved.
+A read must never involve the controller or change the slot, even when
+a new reservation already owns it. Replaying the identical, retained
+terminal proof is read-only. Damaged history fails closed. Keep callback
+loss distinct from a power failure or destruction of both fixture stores.

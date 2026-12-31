@@ -44,13 +44,17 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] **Signed outcome history** · [History tests](../crates/broker/src/tests/rollout/history.rs)
   check ordering, health, ledger and prior evidence even with a valid
   signature. Recover a missed start atomically with the terminal result.
-- [ ] **Crash boundaries** · Verify restart on either side of the final
-  broker commit and read-only terminal history by reservation.
+- [x] **Terminal readback** · [Process tests](../crates/broker/src/tests/rollout/cold_start.rs)
+  cover lost replies before and after broker commit. A conflicting
+  restored projection cannot release the slot.
+- [ ] **Remaining process exits** · Exercise reservation failure, exit
+  before signing, dispatch before start, a lost start and failed seal audit
+  in child processes as well as in-process failure injection.
 
 ## Remaining v0.2 queue
 
-1. [D17](decisions/0017-stop-reconciliation.md) Verify crash boundaries and
-   stale restore behavior before marking complete.
+1. [D17](decisions/0017-stop-reconciliation.md) Finish process-exit tests.
+   Stale restores require witnessed high-water marks and D19 recovery.
 2. [D18](decisions/0018-effect-closure.md) synthetic effect closure,
    permits and schema migration. Coordinate the rollback floor with D19.
 3. [D19](decisions/0019-audit-custody.md) synthetic custody and recovery.

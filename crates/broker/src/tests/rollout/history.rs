@@ -178,3 +178,76 @@ async fn deleted_start_proof_cannot_release_from_a_cached_digest() {
             .unwrap()
     );
 }
+
+#[tokio::test]
+async fn identical_receipt_replay_cannot_release_a_new_fence() {
+    let mut l = lab().await;
+    let (i, _) = l.start().await;
+    l.clock.store(16, SeqCst);
+    let id = i.digest().unwrap();
+    let r = l
+        .sim
+        .controller
+        .verify_health(id, 16, false, old())
+        .await
+        .unwrap();
+    assert_eq!(l.b.accept(&i, &r).await.unwrap(), Phase::RolledBack);
+    let next = l.plan(2);
+    let fresh = l.ticket(&next).await;
+    let log = l.b.timeline().await.unwrap();
+    assert_eq!(l.b.accept(&i, &r).await.unwrap(), Phase::RolledBack);
+    assert_eq!(l.b.terminal(id).await.unwrap(), Some(Terminal::RolledBack));
+    assert_eq!(l.b.terminal(fresh.body.intent).await.unwrap(), None);
+    assert_eq!(l.sim.reconcile(&l.b, &i).await.unwrap(), Phase::RolledBack);
+    assert_eq!(l.sim.repair(&l.b, id).await.unwrap(), Phase::RolledBack);
+    assert_eq!(l.b.timeline().await.unwrap(), log);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT fence FROM admissions WHERE active=1")
+            .fetch_one(&l.b.pool)
+            .await
+            .unwrap(),
+        fresh.body.fence
+    );
+    let mut bad = r;
+    bad.signature[0] ^= 1;
+    l.denied(l.b.accept(&i, &bad).await, "replay").await;
+}
+
+#[tokio::test]
+async fn restored_audit_alone_cannot_reconcile_a_pending_local_row() {
+    let mut l = lab().await;
+    let (i, _) = l.start().await;
+    let id = i.digest().unwrap();
+    let stale = l.dir.path().join("stale-broker");
+    sqlx::query("VACUUM INTO ?")
+        .bind(stale.to_str().unwrap())
+        .execute(&l.b.pool)
+        .await
+        .unwrap();
+    l.clock.store(16, SeqCst);
+    l.sim.health(&l.b, &i, true, old()).await.unwrap();
+    let witness = l.dir.path().join("copy");
+    l.b.export(&witness).await.unwrap();
+    let b = broker(&stale, PERMIT, l.clock.clone()).await;
+    b.restore(&witness).await.unwrap();
+    assert_eq!(b.terminal(id).await.unwrap(), Some(Terminal::Committed));
+    let result = l.sim.repair(&b, id).await;
+    refused(&b, result, Decision::Denied).await;
+    let log = b.timeline().await.unwrap();
+    assert_eq!(log.last().unwrap()["kind"], "history_conflict");
+    assert_eq!(log.iter().filter(|e| e["kind"] == "committed").count(), 1);
+    let retained = l.sim.controller.receipt(id).unwrap();
+    refused(&b, b.accept(&i, retained).await, Decision::Denied).await;
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT active FROM admissions")
+            .fetch_one(&b.pool)
+            .await
+            .unwrap()
+    );
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT paused FROM control")
+            .fetch_one(&b.pool)
+            .await
+            .unwrap()
+    );
+}
