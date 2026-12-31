@@ -155,3 +155,5 @@ async fn legacy_policy_pin_survives_scoped_diagnostics() {
     let reopened = broker(&f.dir.path().join("state"), PERMIT, f.clock.clone()).await;
     assert_eq!(reopened.policy.fingerprint, expected.hex());
 }
+
+mod capability;

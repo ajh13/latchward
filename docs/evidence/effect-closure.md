@@ -100,3 +100,18 @@ These are local diagnostics. A successful diagnostic can report Pending
 only. It cannot spend a budget or approval, issue a permit or start an
 operation. Cutover must independently pin the reviewed policy and bind it
 to the new grants before use.
+
+## Unsupported downstream execution
+
+A fully permitted graph can still lack an executor. In particular, a PR
+can trigger a workflow that writes to another repository. Neither action
+is safe to dispatch under the single GitHub handoff. Even if the policy
+permits every input, the fixture cannot execute a second operation,
+a control-flow trigger or a secondary data write. A single deploy
+targeting the controller through an alias also requires independent
+self-deploy authority.
+
+Keep checking the complete graph for policy errors and explicit forbids.
+Record a bounded capability reason alongside the decision. A policy
+allow on an unsupported plan must never lead to Pending or admission.
+Exercise both the direct and aliased case and inspect the audit record.
