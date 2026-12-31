@@ -31,6 +31,7 @@ use crate::replacement::ReplacementRequest;
 enum Subject {
     Intent(Box<Intent>),
     Attestation(Box<ReplacementRequest>),
+    Closure(Box<ClosureRequest>),
 }
 pub struct Review {
     broker: Arc<Broker>,
@@ -72,6 +73,22 @@ impl Review {
             origin,
         )
     }
+    pub fn closure(
+        broker: Arc<Broker>,
+        request: ClosureRequest,
+        auth: Webauthn,
+        passkey: Passkey,
+        origin: String,
+    ) -> Self {
+        Self::session(
+            broker,
+            Subject::Closure(Box::new(request)),
+            auth,
+            passkey,
+            origin,
+        )
+    }
+
     fn session(
         broker: Arc<Broker>,
         subject: Subject,
@@ -94,12 +111,14 @@ impl Review {
         match &self.subject {
             Subject::Intent(i) => Ok(i.digest()?),
             Subject::Attestation(a) => a.digest(),
+            Subject::Closure(a) => a.digest(),
         }
     }
     async fn event(&self, db: &mut Db, kind: &'static str, d: Decision) -> Result<()> {
         match &self.subject {
             Subject::Intent(i) => self.broker.event(db, Some(i), kind, d).await,
             Subject::Attestation(a) => a.event(&self.broker, db, kind, d).await,
+            Subject::Closure(a) => a.event(&self.broker, db, kind, d).await,
         }
     }
     async fn prior(&self, db: &mut Db) -> Result<Option<(String, String, bool)>> {
@@ -124,6 +143,7 @@ impl Review {
     async fn status(&self, db: &mut Db) -> Result<Decision> {
         let i = match &self.subject {
             Subject::Intent(i) => i,
+            Subject::Closure(a) => return a.status(&self.broker, db).await,
             Subject::Attestation(a) => return a.review_status(&self.broker, db).await,
         };
         let b = &self.broker;
@@ -158,6 +178,7 @@ impl Review {
         let t = match &self.subject {
             Subject::Intent(i) => &i.task().target,
             Subject::Attestation(a) => return a.target(),
+            Subject::Closure(a) => return a.target(),
         };
         format!("{} · {} #{}", t.name, t.provider_id, t.generation)
     }
@@ -166,6 +187,13 @@ impl Review {
         let d = self.status(&mut db).await?;
         let i = match &self.subject {
             Subject::Intent(i) => i,
+            Subject::Closure(a) => {
+                return Ok(json!({
+                    "control":Broker::control_status(&mut db).await?,"hash":a.digest()?,"closure":true,
+                    "action":"Close Unknown reservation","target":a.target(),"fields":a.fields(),
+                    "status":format!("{d:?}"),"lane":"Red","expires":a.expires,"details":a
+                }));
+            }
             Subject::Attestation(a) => {
                 return Ok(json!({
                     "control":Broker::control_status(&mut db).await?, "hash":a.digest()?, "attestation":true,
@@ -236,7 +264,7 @@ impl Review {
         let mut tx = b.begin().await?;
         let status = self.status(&mut tx).await?;
         let red = match &self.subject {
-            Subject::Attestation(_) => true,
+            Subject::Attestation(_) | Subject::Closure(_) => true,
             Subject::Intent(i) => i.lane() == Lane::Red,
         };
         let reason = if digest != self.digest()?.hex()
@@ -302,6 +330,7 @@ impl Review {
                 };
                 Broker::request_control(&mut tx, request).await?
             }
+            _ if let Subject::Closure(a) = &self.subject => a.close(b, &mut tx).await?,
             _ if matches!(self.subject, Subject::Attestation(_)) => {
                 match self.status(&mut tx).await? {
                     Decision::Pending => Decision::Approved,
@@ -329,6 +358,13 @@ impl Review {
             }
         };
         let kind = match action {
+            Action::Approve if matches!(self.subject, Subject::Closure(_)) => {
+                if d == Decision::Approved {
+                    "unknown_closed"
+                } else {
+                    "closure_rejected"
+                }
+            }
             Action::Approve if matches!(self.subject, Subject::Attestation(_)) => {
                 if d == Decision::Approved {
                     "revocation_attested"

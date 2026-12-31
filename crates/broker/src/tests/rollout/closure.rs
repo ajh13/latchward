@@ -150,3 +150,215 @@ async fn future_terminal_proof_cannot_enter_review() {
         "closure_rejected"
     );
 }
+
+fn ceremony(l: &Lab, request: &ClosureRequest) -> (Review, SoftPasskey) {
+    let (auth, passkey, key) = operator_fixture();
+    (
+        Review::closure(
+            l.b.clone(),
+            request.clone(),
+            auth,
+            passkey,
+            "https://operator.example.test".into(),
+        ),
+        key,
+    )
+}
+
+async fn assertion(
+    r: &Review,
+    key: &mut SoftPasskey,
+    digest: &str,
+) -> webauthn_rs::prelude::PublicKeyCredential {
+    let challenge = r.start(Action::Approve, digest, &r.target()).await.unwrap();
+    key.do_authentication(origin(), challenge).unwrap()
+}
+
+#[tokio::test]
+async fn unknown_requires_attestation() {
+    for committed in [true, false] {
+        let (l, i) = lost_terminal(committed).await;
+        let id = i.digest().unwrap();
+        l.clock.store(60, SeqCst);
+        let request = l.b.closure_request(id).await.unwrap();
+        let hash = request.digest().unwrap().hex();
+        let (review, mut key) = ceremony(&l, &request);
+        let summary = review.summary().await.unwrap();
+        assert_eq!(summary["lane"], "Red");
+        assert_eq!(summary["hash"], hash);
+        assert_eq!(summary["control"], "STOP requested");
+        let disposition = if committed { "Committed" } else { "RolledBack" };
+        let fields = summary["fields"].to_string();
+        for value in [
+            id.hex(),
+            disposition.into(),
+            "ExecutorStoreLost".into(),
+            l.sim.generation().unwrap().hex(),
+        ] {
+            assert!(fields.contains(&value));
+        }
+        refused(
+            &l.b,
+            review.start(Action::Approve, &hash, "").await,
+            Decision::Mismatch,
+        )
+        .await;
+        let a = assertion(&review, &mut key, &hash).await;
+        let (other, mut second) = ceremony(&l, &request);
+        let b = assertion(&other, &mut second, &hash).await;
+        assert_eq!(l.b.recovery_incidents().await.unwrap().len(), 1);
+        assert_eq!(
+            review.finish(Action::Approve, &hash, &a).await.unwrap(),
+            Decision::Approved
+        );
+        let log = l.b.timeline().await.unwrap();
+        let event = log.last().unwrap();
+        assert_eq!(event["kind"], "unknown_closed");
+        assert_eq!(event["actor"], "operator");
+        assert_eq!(event["reason"], "ExecutorStoreLost");
+        assert_eq!(event["old"], "Unknown");
+        assert_eq!(event["new"], disposition);
+        assert_eq!(event["request"], hash);
+        assert_eq!(event["intent"], id.hex());
+        assert_eq!(event["released"], true);
+        assert_eq!(
+            event["evidence"],
+            summary["details"]["findings"]["evidence"]
+        );
+        assert!(
+            log.iter()
+                .any(|e| e["kind"] == "executor_lost" && e["result"] == "Unknown")
+        );
+        assert!(l.b.recovery_incidents().await.unwrap().is_empty());
+        assert_eq!(
+            other.finish(Action::Approve, &hash, &b).await.unwrap(),
+            Decision::Replay
+        );
+        let log = l.b.timeline().await.unwrap();
+        assert_eq!(log.last().unwrap()["result"], "Replay");
+        assert_eq!(
+            log.iter().filter(|e| e["kind"] == "unknown_closed").count(),
+            1
+        );
+        assert_eq!(review.summary().await.unwrap()["control"], "STOP requested");
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM approvals")
+                .fetch_one(&l.b.pool)
+                .await
+                .unwrap(),
+            0
+        );
+    }
+}
+
+#[tokio::test]
+async fn closure_rechecks_evidence_epoch_expiry_and_binding_after_challenge() {
+    for fault in ["changed", "missing", "expired", "epoch", "digest", "audit"] {
+        let (l, i) = lost_terminal(true).await;
+        let id = i.digest().unwrap();
+        let request = l.b.closure_request(id).await.unwrap();
+        let mut hash = request.digest().unwrap().hex();
+        let (r, mut key) = ceremony(&l, &request);
+        let a = assertion(&r, &mut key, &hash).await;
+        let expected = match fault {
+            "changed" => {
+                sqlx::query("UPDATE admissions SET fence=fence+1")
+                    .execute(&l.b.pool)
+                    .await
+                    .unwrap();
+                Decision::Denied
+            }
+            "missing" => {
+                std::fs::remove_file(
+                    l.dir
+                        .path()
+                        .join(format!("fixture-{}.db", l.sim.generation().unwrap().hex())),
+                )
+                .unwrap();
+                Decision::Denied
+            }
+            "expired" => {
+                l.clock.store(400, SeqCst);
+                Decision::Expired
+            }
+            "epoch" => {
+                l.b.stop().await.unwrap();
+                Decision::Stopped
+            }
+            "digest" => {
+                hash =
+                    l.b.closure_request(id)
+                        .await
+                        .unwrap()
+                        .digest()
+                        .unwrap()
+                        .hex();
+                Decision::Mismatch
+            }
+            _ => {
+                sqlx::raw_sql("CREATE TRIGGER offline BEFORE INSERT ON audit WHEN json_extract(NEW.event,'$.kind')='unknown_closed' BEGIN SELECT RAISE(ABORT,'offline'); END;").execute(&l.b.pool).await.unwrap();
+                Decision::Replay
+            }
+        };
+        if fault == "audit" {
+            assert!(matches!(
+                r.finish(Action::Approve, &hash, &a).await,
+                Err(Error::Storage)
+            ));
+        }
+        assert_eq!(
+            r.finish(Action::Approve, &hash, &a).await.unwrap(),
+            expected
+        );
+        let log = l.b.timeline().await.unwrap();
+        let event = log.last().unwrap();
+        assert_eq!(event["kind"], "closure_rejected");
+        assert_eq!(event["result"], format!("{expected:?}"));
+        assert_eq!(event["version"], 1);
+        assert_eq!(event["policy"], 2);
+        assert!(!log.iter().any(|e| e["kind"] == "unknown_closed"));
+        assert!(
+            sqlx::query_scalar::<_, bool>("SELECT active FROM admissions")
+                .fetch_one(&l.b.pool)
+                .await
+                .unwrap()
+        );
+    }
+}
+
+#[tokio::test]
+async fn successor_cannot_supply_or_erase_historical_closure_authority() {
+    let (l, i) = lost_terminal(false).await;
+    let id = i.digest().unwrap();
+    let old = l.b.closure_request(id).await.unwrap();
+    let candidate = crate::replacement::Candidate::propose(&l.b, snapshot())
+        .await
+        .unwrap();
+    super::replacement::attest(&l, &candidate).await;
+    let successor = candidate
+        .install(&l.b, &l.dir.path().join("new"))
+        .await
+        .unwrap();
+    let (r, _) = ceremony(&l, &old);
+    refused(
+        &l.b,
+        r.start(Action::Approve, &old.digest().unwrap().hex(), &r.target())
+            .await,
+        Decision::Stopped,
+    )
+    .await;
+    let fresh = l.b.closure_request(id).await.unwrap();
+    let digest = fresh.digest().unwrap().hex();
+    let (r, mut key) = ceremony(&l, &fresh);
+    let a = assertion(&r, &mut key, &digest).await;
+    assert_eq!(
+        r.finish(Action::Approve, &digest, &a).await.unwrap(),
+        Decision::Approved
+    );
+    let log = l.b.timeline().await.unwrap();
+    let event = log.last().unwrap();
+    assert_eq!(event["generation"], l.sim.generation().unwrap().hex());
+    assert_ne!(event["generation"], successor.generation().unwrap().hex());
+    assert_eq!(event["new"], "RolledBack");
+    assert_eq!(successor.controller.executions(), 0);
+}
