@@ -211,3 +211,114 @@ pub async fn inspect(path: &Path) -> Result<Vec<Value>> {
         .map(|(_, s, _, _)| serde_json::from_str(s).map_err(|_| Error::Audit))
         .collect()
 }
+
+/// Read-only historical evidence. None of these values is an execution permit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Terminal {
+    Committed,
+    RolledBack,
+    NeverStarted,
+    AttestedCommitted,
+    AttestedRolledBack,
+}
+
+impl Broker {
+    // Only executor-proven outcomes can stand in for an executor reply.
+    pub(super) async fn signed_outcome(&self, id: Digest) -> Result<Option<Phase>> {
+        let mut tx = self.begin().await?;
+        let Some((outcome, receipt)) = Self::terminal_at(&mut tx, id).await? else {
+            tx.commit().await?;
+            return Ok(None);
+        };
+        let (phase, label) = match outcome {
+            Terminal::Committed => (Phase::Committed, "committed"),
+            Terminal::RolledBack => (Phase::RolledBack, "rolled_back"),
+            Terminal::NeverStarted => (Phase::Aborted, "NeverStarted"),
+            // Do not report an operator disposition as an executor reply.
+            _ => return Ok(None),
+        };
+        let settled: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM admissions a JOIN rollouts r USING(intent)
+             WHERE a.intent=? AND a.active=0 AND r.phase=? AND r.receipt=?)",
+        )
+        .bind(id.hex())
+        .bind(label)
+        .bind(receipt.ok_or(Error::Audit)?.hex())
+        .fetch_one(&mut *tx)
+        .await?;
+        if !settled {
+            let version: Option<u32> = sqlx::query_scalar(
+                "SELECT json_extract(event,'$.version') FROM audit
+                WHERE json_extract(event,'$.intent')=? AND json_extract(event,'$.kind')='approved'",
+            )
+            .bind(id.hex())
+            .fetch_optional(&mut *tx)
+            .await?;
+            let epoch: u32 = sqlx::query_scalar("SELECT epoch FROM control")
+                .fetch_one(&mut *tx)
+                .await?;
+            self.append(
+                &mut tx,
+                json!({"kind":"history_conflict","intent":id,"result":"Denied",
+                "epoch":epoch,"version":version,"policy":self.policy.revision,"at":self.now()}),
+            )
+            .await?;
+            tx.commit().await?;
+            return Err(Error::Refused(Decision::Denied));
+        }
+        tx.commit().await?;
+        Ok(Some(phase))
+    }
+
+    /// Private operator lookup after a lost broker reply. Never infer from
+    /// the current slot owner or contact a possibly replaced controller.
+    pub async fn terminal(&self, id: Digest) -> Result<Option<Terminal>> {
+        let mut db = self.pool.acquire().await?;
+        Ok(Self::terminal_at(&mut db, id)
+            .await?
+            .map(|(phase, _)| phase))
+    }
+
+    pub(super) async fn terminal_at(
+        db: &mut Db,
+        id: Digest,
+    ) -> Result<Option<(Terminal, Option<Digest>)>> {
+        let mut found = None;
+        let intent = id.hex();
+        for (_, body, _, _) in verified(db).await? {
+            let event: Value = serde_json::from_str(&body).map_err(|_| Error::Audit)?;
+            if event["intent"] != intent {
+                continue;
+            }
+            let phase = match event["kind"].as_str() {
+                Some("committed") => Terminal::Committed,
+                Some("rolled_back") => Terminal::RolledBack,
+                Some("never_started") => Terminal::NeverStarted,
+                Some("unknown_closed") => match event["new"].as_str() {
+                    Some("Committed") => Terminal::AttestedCommitted,
+                    Some("RolledBack") => Terminal::AttestedRolledBack,
+                    _ => return Err(Error::Audit),
+                },
+                _ => continue,
+            };
+            let digest = if event["kind"] == "unknown_closed" {
+                if event["result"] != "Approved" || event["released"] != true {
+                    return Err(Error::Audit);
+                }
+                None
+            } else {
+                if event["result"] != "Allow" {
+                    return Err(Error::Audit);
+                }
+                Some(
+                    Digest::parse(event["receipt"].as_str().ok_or(Error::Audit)?)
+                        .map_err(|_| Error::Audit)?,
+                )
+            };
+            if found.replace((phase, digest)).is_some() {
+                return Err(Error::Audit);
+            }
+        }
+        Ok(found)
+    }
+}

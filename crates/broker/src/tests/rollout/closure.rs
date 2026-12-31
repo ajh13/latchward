@@ -231,6 +231,14 @@ async fn unknown_requires_attestation() {
         );
         assert!(l.b.recovery_incidents().await.unwrap().is_empty());
         assert_eq!(
+            l.b.terminal(id).await.unwrap(),
+            Some(if committed {
+                Terminal::AttestedCommitted
+            } else {
+                Terminal::AttestedRolledBack
+            })
+        );
+        assert_eq!(
             other.finish(Action::Approve, &hash, &b).await.unwrap(),
             Decision::Replay
         );

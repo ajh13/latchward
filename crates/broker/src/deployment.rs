@@ -281,6 +281,9 @@ impl Simulation {
     }
     pub async fn reconcile(&self, b: &Broker, i: &Intent) -> Result<Phase> {
         let id = i.digest()?;
+        if let Some(phase) = b.signed_outcome(id).await? {
+            return Ok(phase);
+        }
         b.phase(i, Phase::Unknown).await?;
         let tx = self.bound_tx(b, Some(i)).await?;
         let receipt = self.controller.receipt(id);
@@ -520,7 +523,9 @@ impl Simulation {
             expires: body.expires,
             fence: body.fence,
         };
-        if !Self::committed(&mut tx, id, &destination.ticket(&reservation)?).await? {
+        if Broker::terminal_at(&mut tx, id).await?.is_some()
+            || !Self::committed(&mut tx, id, &destination.ticket(&reservation)?).await?
+        {
             tx.rollback().await?;
             return b.veto(i, Veto::Evidence).await;
         }

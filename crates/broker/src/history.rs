@@ -114,6 +114,10 @@ impl Broker {
              WHERE a.intent=? AND a.active=1 AND json_extract(v.event,'$.kind')='approved'"
         ).bind(id.hex()).fetch_optional(&mut *tx).await?;
         let Some(row) = row else {
+            if Self::same_terminal(&mut tx, id, r).await? {
+                tx.commit().await?;
+                return Ok(r.body.phase);
+            }
             tx.rollback().await?;
             return self.veto(i, Veto::Replay).await;
         };
@@ -148,7 +152,8 @@ impl Broker {
         let prior: &str = row.try_get("phase")?;
         let seen = prior == "verifying";
         let stored: Option<String> = row.try_get("receipt")?;
-        if !matches!(prior, "Approved" | "Executing" | "verifying")
+        if Self::terminal_at(&mut tx, id).await?.is_some()
+            || !matches!(prior, "Approved" | "Executing" | "verifying")
             || stored != row.try_get::<Option<String>, _>("prior")?
             || stored != seen.then(|| evidence_id(start)).transpose()?
             || row.try_get::<Option<Vec<u8>>, _>("proof")?
@@ -186,6 +191,30 @@ impl Broker {
         }
         tx.commit().await?;
         Ok(phase)
+    }
+
+    async fn same_terminal(db: &mut Db, id: Digest, r: &Signed<Receipt>) -> Result<bool> {
+        let (kind, terminal) = match r.body.phase {
+            Phase::Committed => ("committed", Terminal::Committed),
+            Phase::RolledBack => ("rolled_back", Terminal::RolledBack),
+            _ => return Ok(false),
+        };
+        let digest = hash(&(&r.body, &r.signature))?;
+        if Self::terminal_at(db, id).await? != Some((terminal, Some(digest))) {
+            return Ok(false);
+        }
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM admissions a JOIN rollouts r USING(intent)
+             JOIN signed_history h ON h.intent=a.intent AND h.phase=r.phase
+             JOIN executor_control e ON e.verifier=r.verifier
+             WHERE a.intent=? AND a.active=0 AND r.phase=? AND r.receipt=? AND h.proof=?)",
+        )
+        .bind(id.hex())
+        .bind(kind)
+        .bind(digest.hex())
+        .bind(canonical(r)?)
+        .fetch_one(db)
+        .await?)
     }
 
     async fn retain_receipt(
