@@ -81,6 +81,23 @@ impl Broker {
                 .bind(key)
                 .fetch_one(&mut *db)
                 .await?;
+        let destination = Destination::new(
+            Digest::parse(&issuer)?,
+            Digest::of(key),
+            &p.service,
+            &p.environment,
+        )?;
+        let ticket = Admission {
+            intent: i.digest()?,
+            fence,
+            expires: i.binding().expires,
+            epoch: t.epoch,
+        };
+        sqlx::query("INSERT INTO tickets(intent,body) VALUES(?,?)")
+            .bind(ticket.intent.hex())
+            .bind(destination.ticket(&ticket)?)
+            .execute(&mut *db)
+            .await?;
         let record = Record {
             generation: latchward_synthetic::generation(Digest::parse(&issuer)?, key)?,
             fence,

@@ -323,3 +323,15 @@ and admission. Compare the prior reservation digest from that specific
 view with broker history before issuing a challenge. Refreshing a second
 tab must not refresh the first. Reject a previously admitted deployment nonce on that
 slot, including after cancellation and a changed expiry.
+
+### Binding the recipient of a reservation
+
+Exercise two isolated synthetic generations sharing a fixture issuer. An
+admission for the first generation must be unusable on the second even
+with an identical slot, epoch, fence and snapshot. The same applies to
+requests to consume unused fences. Bind the broker and executor public
+key digests, stable slot and inventory generations in the signed messages.
+Use the unique fixture key pair as journal lineage. Store the exact
+unsigned ticket bytes and audit pin with the reservation before signing.
+Require a matching committed admission before local handoff. Never sign
+again from retained bytes. A missing or legacy pin cannot authorize start.

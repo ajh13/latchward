@@ -136,7 +136,7 @@ impl Simulation {
             return b.veto(i, v).await;
         }
         b.phase(i, Phase::Planned).await?;
-        let Operation::Deploy(_) = i.operation() else {
+        let Operation::Deploy(plan) = i.operation() else {
             return b.veto(i, Veto::State).await;
         };
         let (d, f) = b.admit_for(s.task(), i, Some(&self.verifier)).await?;
@@ -149,7 +149,13 @@ impl Simulation {
             epoch: i.task().epoch,
             expires: i.binding().expires,
         };
-        let msg = canonical(&("admission-v1", &body))?;
+        let msg = self.destination(plan)?.ticket(&body)?;
+        let mut db = b.pool.acquire().await?;
+        let committed = Self::committed(&mut db, body.intent, &msg).await?;
+        drop(db);
+        if !committed {
+            return b.veto(i, Veto::Evidence).await;
+        }
         let signature = self
             .issuer
             .try_sign(&msg)
@@ -158,6 +164,25 @@ impl Simulation {
             .to_vec();
         Ok(Signed { body, signature })
     }
+    fn destination(&self, p: &Plan) -> Result<Destination> {
+        Ok(Destination::new(
+            Digest::of(self.issuer.public_key().as_ref()),
+            Digest::of(&self.verifier),
+            &p.service,
+            &p.environment,
+        )?)
+    }
+
+    async fn committed(db: &mut Db, id: Digest, msg: &[u8]) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM tickets t JOIN audit v ON json_extract(v.event,'$.intent')=t.intent
+             WHERE t.intent=? AND t.body=? AND json_extract(v.event,'$.kind')='approved'
+              AND json_extract(v.event,'$.ticket')=? AND EXISTS(
+              SELECT 1 FROM audit a WHERE a.seq>v.seq AND json_extract(a.event,'$.intent')=t.intent
+              AND json_extract(a.event,'$.kind')='admission' AND json_extract(a.event,'$.result')='Allow'))"
+        ).bind(id.hex()).bind(msg).bind(Digest::of(msg).hex()).fetch_one(db).await?)
+    }
+
     pub async fn execute(
         &mut self,
         b: &Broker,
@@ -176,6 +201,15 @@ impl Simulation {
             tx.rollback().await?;
             return b.veto(i, Veto::State).await;
         };
+        if a.body.intent != i.digest()? {
+            tx.rollback().await?;
+            return b.veto(i, Veto::Drift).await;
+        }
+        let msg = self.destination(plan)?.ticket(&a.body)?;
+        if !Self::committed(&mut tx, i.digest()?, &msg).await? {
+            tx.rollback().await?;
+            return b.veto(i, Veto::Evidence).await;
+        }
         let entry: Option<(i64, String, String)> = sqlx::query_as(
             "SELECT a.fence, r.commit_id, r.artifact FROM admissions a
              JOIN rollouts r ON a.intent=r.intent WHERE a.active AND a.intent=? AND r.verifier=?",
@@ -552,12 +586,23 @@ impl Simulation {
             expires: i.binding().expires,
             cancellation: cancel.map(Intent::digest).transpose()?.or(historical),
         };
+        let destination = self.destination(p)?;
+        let reservation = Admission {
+            intent: id,
+            epoch: body.epoch,
+            expires: body.expires,
+            fence: body.fence,
+        };
+        if !Self::committed(&mut tx, id, &destination.ticket(&reservation)?).await? {
+            tx.rollback().await?;
+            return b.veto(i, Veto::Evidence).await;
+        }
         let proof = if let Some(proof) = retained {
             proof
         } else {
             let signature = self
                 .issuer
-                .try_sign(&canonical(&("seal-request-v1", body))?)
+                .try_sign(&destination.seal(&body)?)
                 .map_err(|_| Error::Input)?
                 .as_ref()
                 .to_vec();
@@ -581,10 +626,7 @@ impl Simulation {
             || (body.cancellation.is_none() && observed.epoch <= body.epoch)
             || (body.cancellation.is_some() && (observed.paused || observed.epoch != body.epoch))
             || UnparsedPublicKey::new(&ED25519, &self.verifier)
-                .verify(
-                    &canonical(&("never-started-v1", proof.body))?,
-                    &proof.signature,
-                )
+                .verify(&destination.never_started(&proof.body)?, &proof.signature)
                 .is_err()
         {
             tx.rollback().await?;

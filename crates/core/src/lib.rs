@@ -470,3 +470,41 @@ pub struct NeverStarted {
     pub observed: EpochFence,
     pub at: u32,
 }
+
+/// Fixture journal lineage is the unique pair of enrolled public identities.
+/// The verifier reconstructs the destination from its own pins.
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Destination {
+    pub broker: Digest,
+    pub executor: Digest,
+    pub slot: Digest,
+    pub service_generation: u32,
+    pub environment_generation: u32,
+}
+
+impl Destination {
+    pub fn new(
+        broker: Digest,
+        executor: Digest,
+        service: &Inventory,
+        environment: &Inventory,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            broker,
+            executor,
+            slot: hash(&(&service.provider_id, &environment.provider_id))?,
+            service_generation: service.generation,
+            environment_generation: environment.generation,
+        })
+    }
+    pub fn ticket(&self, body: &Admission) -> Result<Vec<u8>, Error> {
+        canonical(&("admission-v2", self, body))
+    }
+    pub fn seal(&self, body: &Seal) -> Result<Vec<u8>, Error> {
+        canonical(&("seal-request-v2", self, body))
+    }
+    pub fn never_started(&self, body: &NeverStarted) -> Result<Vec<u8>, Error> {
+        canonical(&("never-started-v2", self, body))
+    }
+}
