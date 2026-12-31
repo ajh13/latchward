@@ -244,3 +244,12 @@ approval or admission signature from recovery storage. The only consumer
 is evidence lookup. Malformed, missing or transplanted records leave the
 reservation held. A valid terminal receipt from the original execution
 window can still be reconciled after task expiry and grant revocation.
+
+### Cancellation after an interrupted broker commit
+
+A separately approved cancellation may seal an unused ticket before the
+broker commits the outcome. Recovery must read the existing signed seal,
+match its cancellation to a spent admission for this exact reservation and
+verify the original epoch and verifier. Do not sign a different request,
+require a later STOP or spend the approval twice. Missing admission evidence
+leaves the slot held, even after expiry.

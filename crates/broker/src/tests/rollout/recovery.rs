@@ -133,3 +133,62 @@ async fn missing_recovery_write_aborts_reservation_and_approval_spend() {
     assert!(!after.iter().any(|e| e["kind"] == "approved"));
     assert_eq!(l.sim.controller.executions(), 0);
 }
+
+#[tokio::test]
+async fn lost_cancel_response_recovers_only_with_matching_spent_admission() {
+    for missing in [false, true] {
+        let mut l = lab().await;
+        let i = l.plan(4);
+        let id = l.ticket(&i).await.body.intent;
+        let s = right(&l.b, &l.peer, Verb::Cancel).await;
+        let cancel = Intent::new(
+            s.task().clone(),
+            Operation::Cancel {
+                service: s.task().target.clone(),
+                environment: target("test"),
+                active: id,
+            },
+            red_binding(5),
+        )
+        .unwrap();
+        approve(l.b.clone(), &cancel).await;
+        sqlx::raw_sql("CREATE TRIGGER fail_cancel BEFORE INSERT ON audit WHEN json_extract(NEW.event,'$.kind')='cancel' BEGIN SELECT RAISE(ABORT,'offline'); END;").execute(&l.b.pool).await.unwrap();
+        assert!(matches!(
+            l.sim.cancel(&l.b, &s, &cancel, &i).await,
+            Err(Error::Storage)
+        ));
+        sqlx::query("DROP TRIGGER fail_cancel")
+            .execute(&l.b.pool)
+            .await
+            .unwrap();
+        let pin = l.sim.controller.checkpoint().unwrap();
+        l.sim.controller.restart().await.unwrap();
+        l.clock.store(110, SeqCst);
+        if missing {
+            sqlx::query("DELETE FROM approvals WHERE intent=?")
+                .bind(cancel.digest().unwrap().hex())
+                .execute(&l.b.pool)
+                .await
+                .unwrap();
+            let result = l.sim.repair(&l.b, id).await;
+            l.denied(result, "evidence").await;
+        } else {
+            assert_eq!(l.sim.repair(&l.b, id).await.unwrap(), Phase::Aborted);
+            let log = l.b.timeline().await.unwrap();
+            let e = log.last().unwrap();
+            assert_eq!(e["kind"], "never_started");
+            assert_eq!(e["cancellation"], cancel.digest().unwrap().hex());
+            assert_eq!(log.iter().filter(|e| e["kind"] == "admission").count(), 2);
+        }
+        assert_eq!(
+            sqlx::query_scalar::<_, bool>("SELECT active FROM admissions WHERE intent=?")
+                .bind(id.hex())
+                .fetch_one(&l.b.pool)
+                .await
+                .unwrap(),
+            missing
+        );
+        assert_eq!(l.sim.controller.checkpoint().unwrap(), pin);
+        assert_eq!(l.sim.controller.executions(), 0);
+    }
+}
