@@ -199,3 +199,26 @@ changed requests, a due heartbeat at 900 seconds and stale proof at
 continuous elapsed seconds or signals loss of continuity. A detected
 fault remains latched. Restart catch-up, atomic persistence, independent
 alerts, pending-age accounting and enforcement are still separate.
+
+## Oldest pending age
+
+A partial acknowledgement must never reset the age of the remaining
+rows. Track each committed link with its original monotonic sample.
+Never use event wall time, a retry or first poll to establish that
+sample. A batch must match a prefix of these commitments, including
+the exact terminal hash. A heartbeat already in flight when an event
+commits can still confirm the earlier head. It cannot drain that row.
+
+Check the threshold before advancing on a receipt, even if no poll
+ran while the reply was pending. At 300 seconds block until verified
+catch-up. Keep the block across partial progress even when the new
+oldest pending event is young. A stale idle checkpoint also requires
+catch-up. No status here establishes authority or satisfies the Red
+synchronous obligation.
+
+[Lag cases](../../crates/broker/src/tests/witness/lag.rs) check
+299 and 300 seconds, an unpolled boundary, a heartbeat racing a commit,
+a signed different prefix and a late retry that drains the backlog
+while the checkpoint remains stale. The component models one run
+with trusted, ordered commit observations in memory. Atomic publication,
+durable queue recovery and audited broker enforcement are still open.

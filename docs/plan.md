@@ -96,8 +96,10 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   recovers signed positions, interruptions, failures and retained alarms.
 - [x] [Checkpoint time](evidence/witness.md#checkpoint-time) · Exercise
   fresh skew, replay without time credit, heartbeat due and idle expiry.
-- [ ] Check pending lag and catch-up, durable independent outage alerts
-  and worker recovery against the verified monitor position.
+- [x] [Pending age](evidence/witness.md#oldest-pending-age) · Pin commit
+  ticks and check lag before applying partial acknowledgements.
+- [ ] Integrate durable independent outage alerts and worker recovery
+  against the verified monitor position.
 - [ ] Integrate safe producers, schema negotiation and transactional
   queue, delivery worker, lag and Red custody checks, then restore gates.
 
