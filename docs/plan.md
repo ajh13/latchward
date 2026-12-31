@@ -82,8 +82,11 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   fixture format, explicit closure absence and negative decoder tests.
 - [x] [Batch boundary](evidence/witness.md#batch-boundary) · Reject
   discontinuity, cross-stream substitution, oversized ranges and rollback.
-- [ ] Pin owner, source and witness. Verify signed
-  checkpoints, heartbeat freshness, replay and independent monitoring.
+- [x] [Witness commit](evidence/witness.md#witness-commit) · One pinned
+  append handle, exact signed checkpoints and atomic ingress records.
+- [ ] Check the other immutable stores for replacement inserts after
+  reproducing their interaction with SQLite delete triggers on the witness.
+- [ ] Verify cold reopen, heartbeat freshness and independent monitoring.
 - [ ] Integrate safe producers, schema negotiation and transactional
   queue, delivery worker, lag and Red custody checks, then restore gates.
 

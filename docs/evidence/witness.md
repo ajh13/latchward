@@ -34,3 +34,19 @@ An empty batch is a heartbeat, bound to a challenge and the same position.
 It can advance a checkpoint only. The broker still needs to prove that
 its own pending queue is empty before treating this as catch-up.
 The versioned range uses checked counters. Exhaustion is an error.
+
+## Witness commit
+
+Give the delivery worker a handle for one stream with exactly one
+operation, submitting canonical bytes. Keep signing, database access
+and the clock behind that handle. Commit each complete batch and its
+signed checkpoint with a witness-side ingress entry before returning
+the receipt. Rejecting a batch records a bounded fault without echoing
+untrusted input. A lost reply permits replay of only the exact bytes.
+Returning the old receipt must not advance time or the chain.
+
+Verify a receipt against independently pinned witness identity, verifier,
+stream, expected cursor and outstanding request. A valid signature for
+another request cannot move this cursor. Keep the proof synthetic.
+Process isolation, clock skew, external monitoring, recovery and
+delivery retries each need separate evidence.
