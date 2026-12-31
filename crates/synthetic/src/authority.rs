@@ -46,6 +46,7 @@ impl Authority {
     }
 
     pub async fn revoke(&self, id: Digest, loss: Digest) -> Result<Digest, Veto> {
+        let proof = hash(&("synthetic-revocation-v1", id, loss)).map_err(|_| Veto::Evidence)?;
         let mut db = self.connect(id, false).await?;
         let changed =
             sqlx::query("UPDATE binding SET loss=? WHERE id=? AND (loss IS NULL OR loss=?)")
@@ -58,7 +59,8 @@ impl Authority {
         if changed.rows_affected() != 1 {
             return Err(Veto::Evidence);
         }
-        self.proof(id, loss).await
+        // No fallible second read after the durable update.
+        Ok(proof)
     }
 
     pub async fn proof(&self, id: Digest, loss: Digest) -> Result<Digest, Veto> {

@@ -48,40 +48,65 @@ impl Broker {
 
     pub async fn revoke_lost_executor(&self, expected: Digest) -> Result<Digest> {
         let mut tx = self.begin().await?;
-        let Some(lost) = Self::loss(&mut tx)
+        let current = Self::loss(&mut tx)
             .await?
-            .filter(|l| l.generation == expected)
-        else {
-            self.event(&mut tx, None, "revocation_rejected", Decision::Denied)
-                .await?;
-            tx.commit().await?;
-            return Err(Error::Refused(Decision::Denied));
+            .filter(|l| l.generation == expected);
+        // A previously committed attempt permits a proof lookup even after a
+        // swap. Never use an old attempt to initiate a new authority change.
+        let lost = if let Some(active) = current {
+            active
+        } else {
+            let prior: Option<String> = sqlx::query_scalar(
+                "SELECT json_extract(event,'$.loss') FROM audit
+                 WHERE json_extract(event,'$.kind')='revocation_attempt'
+                 AND json_extract(event,'$.generation')=? ORDER BY seq DESC LIMIT 1",
+            )
+            .bind(expected.hex())
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some(digest) = prior else {
+                self.event(&mut tx, None, "revocation_rejected", Decision::Denied)
+                    .await?;
+                tx.commit().await?;
+                return Err(Error::Refused(Decision::Denied));
+            };
+            Loss {
+                generation: expected,
+                loss: Digest::parse(&digest)?,
+            }
         };
         if let Some(proof) = Self::revocation(&mut tx, lost).await? {
+            self.record_proof(&mut tx, lost, proof, true).await?;
             tx.commit().await?;
             return Ok(proof);
         }
         let epoch: u32 = sqlx::query_scalar("SELECT epoch FROM control")
             .fetch_one(&mut *tx)
             .await?;
+        let kind = if current.is_some() {
+            "revocation_attempt"
+        } else {
+            "revocation_lookup"
+        };
         self.append(
             &mut tx,
-            json!({"kind":"revocation_attempt","result":"Pending","generation":expected,
+            json!({"kind":kind,"result":"Pending","generation":expected,
             "loss":lost.loss,"epoch":epoch,"at":self.now(),"policy":self.policy.revision}),
         )
         .await?;
         tx.commit().await?;
-        // A crash after the authority commit leaves quarantine intact. Retry
-        // only the same loss digest and deduplicate the recovered receipt.
-        let result = self.authority.revoke(expected, lost.loss).await;
+        let result = if current.is_some() {
+            self.authority.revoke(expected, lost.loss).await
+        } else {
+            self.authority.proof(expected, lost.loss).await
+        };
         let mut tx = self.begin().await?;
-        if let Ok(proof) = result
-            && Self::loss(&mut tx).await? == Some(lost)
-        {
-            if Self::revocation(&mut tx, lost).await?.is_none() {
-                self.append(&mut tx,json!({"kind":"executor_revoked","result":"Allow","generation":expected,
-                    "loss":lost.loss,"proof":proof,"epoch":epoch,"at":self.now(),"policy":self.policy.revision})).await?;
-            }
+        // The committed fact belongs to the original loss. Current binding
+        // controls replacement eligibility separately, never historical truth.
+        let saved = Self::revocation(&mut tx, lost).await?;
+        if let Some(proof) = saved.or_else(|| result.ok()) {
+            self.record_proof(&mut tx, lost, proof, saved.is_some())
+                .await?;
             tx.commit().await?;
             return Ok(proof);
         }
@@ -89,6 +114,31 @@ impl Broker {
             .await?;
         tx.commit().await?;
         Err(Error::Refused(Decision::Denied))
+    }
+
+    async fn record_proof(
+        &self,
+        db: &mut Db,
+        lost: Loss,
+        proof: Digest,
+        replay: bool,
+    ) -> Result<()> {
+        let epoch: u32 = sqlx::query_scalar("SELECT epoch FROM control")
+            .fetch_one(&mut *db)
+            .await?;
+        let current = Self::loss(db).await? == Some(lost);
+        let kind = if replay {
+            "revocation_replayed"
+        } else {
+            "executor_revoked"
+        };
+        self.append(
+            db,
+            json!({"kind":kind,"result":"Allow","generation":lost.generation,
+            "loss":lost.loss,"proof":proof,"current":current,"epoch":epoch,"at":self.now(),
+            "policy":self.policy.revision}),
+        )
+        .await
     }
 }
 
@@ -172,7 +222,17 @@ impl ReplacementRequest {
             ),
         ]
     }
-    pub(super) async fn status(&self, b: &Broker, db: &mut Db) -> Result<Decision> {
+    pub(super) async fn review_status(&self, b: &Broker, db: &mut Db) -> Result<Decision> {
+        let status = self.status(b, db).await?;
+        if status==Decision::Approved && sqlx::query_scalar::<_,bool>(
+            "SELECT EXISTS(SELECT 1 FROM audit WHERE json_extract(event,'$.kind')='replacement_reserved'
+             AND json_extract(event,'$.request')=?)"
+        ).bind(self.digest()?.hex()).fetch_one(db).await? {
+            return Ok(Decision::Replay);
+        }
+        Ok(status)
+    }
+    async fn status(&self, b: &Broker, db: &mut Db) -> Result<Decision> {
         if b.now() >= self.expires {
             return Ok(Decision::Expired);
         }
@@ -261,11 +321,8 @@ impl Candidate {
     pub async fn install(self, b: &Broker, path: &Path) -> Result<Simulation> {
         let a = &self.request;
         let mut tx = b.begin().await?;
-        if a.status(b,&mut tx).await?!=Decision::Approved || sqlx::query_scalar::<_,bool>(
-            "SELECT EXISTS(SELECT 1 FROM audit WHERE json_extract(event,'$.kind')='replacement_reserved'
-             AND json_extract(event,'$.request')=?)"
-        ).bind(a.digest()?.hex()).fetch_one(&mut *tx).await? {
-            return a.reject(b,tx).await;
+        if a.review_status(b, &mut tx).await? != Decision::Approved {
+            return a.reject(b, tx).await;
         }
         // Spend before accessing the independent authority or new journal.
         a.event(b, &mut tx, "replacement_reserved", Decision::Pending)

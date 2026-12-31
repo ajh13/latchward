@@ -220,3 +220,15 @@ reservation remains spent. Discard the candidate and require fresh review.
 A process crash cannot recover its ephemeral identity without independently
 retained fixture inputs. No cleanup, attested Unknown closure or recovery
 from simultaneous loss of the broker and witness is claimed.
+
+### Revocation outcomes across a changed binding
+
+A recorded attempt anchors the original generation and loss digest. The
+authority commit determines revocation. Changing the broker binding cannot
+turn that commit into a refusal. Record the proof against the original loss
+even if it is now historical. Recovery of a superseded attempt is read-only
+at the authority. Repeated proof reads get their own audit event. Only the
+current loss can enter replacement review. Exercise both a changed binding
+and a missing outcome audit. A spent installation attempt after a missing
+authority needs the original evidence restored, a fresh candidate, path
+and operator ceremony. Never refund the first attestation.
