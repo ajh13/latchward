@@ -115,3 +115,22 @@ Keep checking the complete graph for policy errors and explicit forbids.
 Record a bounded capability reason alongside the decision. A policy
 allow on an unsupported plan must never lead to Pending or admission.
 Exercise both the direct and aliased case and inspect the audit record.
+
+## Grant and task containment
+
+Check one proposed schema-2 grant and one proposed task restriction
+at a time. Each right binds the complete visit (provider, destination,
+generation, action and arguments) and the effect set. Never join a
+destination from one right to effects from another. Bind the exact root,
+including an alias, as well as all resolved operations. Keep alias
+mappings and path evidence pinned through the catalog commitment.
+
+The task must reference the same grant contents, policy and catalog.
+Reject a task that adds a permission, even if the extra permission
+is unused by the current operation. A matching permit in another grant
+does not help. A policy forbid or evaluation failure still blocks the
+entire request. Record the comparison and the exact scope commitments.
+
+This is a pre-issuance check. A match reaches Pending at most. Only a
+separately reviewed grant and a live sender-bound task can supply authority
+at admission. No task handles are issued here.

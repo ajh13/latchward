@@ -1,7 +1,9 @@
+mod containment;
 use super::{Decision, Error, Result};
 use cedar_policy::{
     Authorizer, Context, Entities, EntityUid, PolicySet, Request, Schema, ValidationMode, Validator,
 };
+pub use containment::{GrantScope, Right, TaskScope};
 use latchward_core::Intent;
 use serde_json::json;
 
@@ -207,19 +209,51 @@ impl ScopedPolicy {
 
     /// Local diagnostic, not admission. Never request standing execution.
     pub async fn inspect(&self, broker: &Broker, i: &ScopedIntent) -> Result<Decision> {
-        let (decision, checked, capability) = self.evaluate(i, false)?;
+        self.diagnostic(broker, i, None).await
+    }
+    /// Compare one proposed task restriction against exactly one parent.
+    /// Neither scope is live authority. A match still requires review.
+    pub async fn inspect_scope(
+        &self,
+        broker: &Broker,
+        i: &ScopedIntent,
+        grant: &GrantScope,
+        task: &TaskScope,
+    ) -> Result<Decision> {
+        self.diagnostic(broker, i, Some((grant, task))).await
+    }
+    async fn diagnostic(
+        &self,
+        broker: &Broker,
+        i: &ScopedIntent,
+        scope: Option<(&GrantScope, &TaskScope)>,
+    ) -> Result<Decision> {
+        let (mut decision, checked, capability) = self.evaluate(i, false)?;
         let mut tx = broker.begin().await?;
         let epoch: u32 = sqlx::query_scalar("SELECT epoch FROM control")
             .fetch_one(&mut *tx)
             .await?;
-        broker.append(&mut tx,json!({
+        let mut event = json!({
             "kind":"scoped_policy_check","at":broker.now(),"result":format!("{decision:?}"),
             "epoch":epoch,"intent":i.digest()?,"version":i.task().grant_version,
             "policy":self.policy.revision,"bundle":self.digest,"checked":checked,
             "catalog_version":i.envelope().catalog_version(),"catalog":i.envelope().catalog_digest(),
             "graph":hash(i.envelope().graph())?,"schema":2,"lane":i.lane(),
             "unmodeled":i.envelope().unmodeled(),"unsupported":capability,
-        })).await?;
+        });
+        if let Some((parent, task)) = scope {
+            let comparison = task.compare(parent, i, self.digest, broker.now())?;
+            if comparison != Decision::Pending
+                && matches!(decision, Decision::Disabled | Decision::Pending)
+            {
+                decision = comparison;
+            }
+            event["kind"] = json!("scoped_authority_check");
+            event["result"] = json!(format!("{decision:?}"));
+            event["grant_scope"] = json!(parent.digest()?);
+            event["task_scope"] = json!(task.digest()?);
+        }
+        broker.append(&mut tx, event).await?;
         tx.commit().await?;
         Ok(decision)
     }

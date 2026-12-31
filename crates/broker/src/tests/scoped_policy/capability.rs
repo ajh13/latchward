@@ -20,7 +20,7 @@ fn link(to: Visit, flow: Flow) -> Link {
         total: NonZeroU32::new(1),
     }
 }
-fn publication(flow: Flow, second_write: bool) -> ScopedIntent {
+pub(super) fn publication(flow: Flow, second_write: bool) -> ScopedIntent {
     let op = Operation::Pull {
         source: Source {
             repository: repo(),
