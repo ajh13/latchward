@@ -337,3 +337,32 @@ cover three boundaries.
   handoff. A retry gets fence zero. Reconciliation returns Unknown
   and retains the slot. A later failure recording an executor outcome
   likewise leaves a durable dispatch attempt for lookup.
+
+## Outstanding delivery
+
+A lost response after witness commit can leave a longer source prefix
+waiting for delivery. Changing the old range or heartbeat challenge on
+retry would fork the stream. Persist one exact request before returning
+bytes, pin its digest outside the file for this run, and validate it
+against the original source on retry. A failed local commit must
+release no bytes. Keep transport failures out of the replicated queue.
+
+[Outbox tests](../../crates/broker/src/tests/witness/source/outbox.rs)
+exercise the [source writer](../../crates/synthetic/src/witness/source/outbox.rs)
+and a separately provisioned synthetic witness.
+
+- `lost_reply_resends_exact_prefix_even_after_more_commits` covers a
+  heartbeat, one event and 129 events. The first request holds at most
+  128 events and 256 KiB. New commits do not change its bytes. The
+  witness returns its original receipt and retains one copy.
+- `outbox_must_commit_before_delivery` rejects both a skipped insert
+  and a deferred commit failure. The decision and event remain queued.
+- `damaged_or_replaced_pending_range_never_rebatches` simulates missing
+  events and removal or substitution of a request, even with matching
+  replacement digest and challenge. Check the incident callback on each
+  failure. Durable independent alert delivery is separate work.
+
+This proves request persistence for one running publisher. The pending
+digest and source head are independently retained in memory. Publisher
+restart, cursor advancement, timing and automatic delivery are separate
+gates. No broker access or release depends on this fixture yet.

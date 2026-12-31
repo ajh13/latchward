@@ -1,5 +1,6 @@
 //! Single-writer synthetic publication. The caller stages the decision
 //! and hands over its transaction. No external access while it is held.
+mod outbox;
 use super::{
     EVENT_VERSION, Event, Fault, MAX_EVENT_BYTES,
     batch::{Cursor, Row, Stream, Tip},
@@ -28,6 +29,8 @@ pub struct Publisher {
     stream: Stream,
     genesis: Head,
     head: Head,
+    cursor: Cursor,
+    pending: Option<Digest>,
 }
 impl Publisher {
     /// Fresh fixtures only. The provisioned reader and writer share the
@@ -36,8 +39,9 @@ impl Publisher {
         let stream = pins.stream();
         let link = hash(&("source-genesis-v1", pins.identity()?, EVENT_VERSION, run))
             .map_err(|_| Fault::Encoding)?;
+        let cursor = Cursor::genesis(stream)?;
         let genesis = Head {
-            tip: Cursor::genesis(stream)?.tip,
+            tip: cursor.tip,
             tick: 0,
             link,
         };
@@ -59,6 +63,8 @@ impl Publisher {
         Ok(Self {
             stream,
             head: genesis,
+            cursor,
+            pending: None,
             genesis,
         })
     }
