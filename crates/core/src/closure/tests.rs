@@ -417,3 +417,5 @@ fn environment_floor_returns_through_membership_alias() {
         Lane::Yellow
     );
 }
+
+mod envelope;

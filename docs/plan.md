@@ -60,7 +60,9 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   bind complete mappings, preserve arguments and count alias edges.
 - [x] [Typed root and mandatory dependencies](../crates/core/tests/properties/seed.rs)
   include previous and desired access, disruption and environment floors.
-- [ ] Finite Red envelopes and review bounds.
+- [x] [Bounded Red review](evidence/effect-closure.md#bounded-uncertainty)
+  models one binary fixture selector. Eight distinct permits maximum.
+  All other unresolved cases stay blocked. Executor enforcement remains open.
 - [ ] Reviewed catalog publication, scoped grants, policy, review and
   atomic permits. Recheck the full binding at admission and dispatch.
 - [ ] Schema 2 cutover, executor enforcement and witnessed recovery.
