@@ -1,10 +1,12 @@
 //! Single-writer synthetic publication. The caller stages the decision
 //! and hands over its transaction. No external access while it is held.
 mod outbox;
+mod receipts;
 use super::{
     EVENT_VERSION, Event, Fault, MAX_EVENT_BYTES,
     batch::{Cursor, Row, Stream, Tip},
     store::Verifier,
+    timing::{Credit, Sample, lag::Lag},
 };
 use latchward_core::{Digest, hash};
 use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
@@ -29,7 +31,8 @@ pub struct Publisher {
     stream: Stream,
     genesis: Head,
     head: Head,
-    cursor: Cursor,
+    lag: Lag,
+    blocked: Option<Fault>,
     pending: Option<Digest>,
 }
 impl Publisher {
@@ -39,9 +42,9 @@ impl Publisher {
         let stream = pins.stream();
         let link = hash(&("source-genesis-v1", pins.identity()?, EVENT_VERSION, run))
             .map_err(|_| Fault::Encoding)?;
-        let cursor = Cursor::genesis(stream)?;
+        let lag = Lag::new(pins.clone())?;
         let genesis = Head {
-            tip: cursor.tip,
+            tip: lag.position().tip,
             tick: 0,
             link,
         };
@@ -63,7 +66,8 @@ impl Publisher {
         Ok(Self {
             stream,
             head: genesis,
-            cursor,
+            lag,
+            blocked: None,
             pending: None,
             genesis,
         })
@@ -81,7 +85,10 @@ impl Publisher {
         tick: u64,
         incident: impl FnOnce(&Fault),
     ) -> Result<Tip, Fault> {
-        let next = self.publish(tx, events, tick).await.inspect_err(incident)?;
+        let (next, tips) = self.publish(tx, events, tick).await.inspect_err(incident)?;
+        for tip in tips {
+            self.lag.published(tip, tick);
+        }
         self.head = next;
         Ok(next.tip)
     }
@@ -90,14 +97,16 @@ impl Publisher {
         mut tx: Transaction<'_, Sqlite>,
         events: &[Event],
         tick: u64,
-    ) -> Result<Head, Fault> {
+    ) -> Result<(Head, Vec<Tip>), Fault> {
         if events.is_empty() {
             return Err(Fault::Schema);
         }
         self.verify(&mut tx).await?;
+        let mut tips = Vec::with_capacity(events.len());
         let mut next = self.head;
         for event in events {
             next = next.extend(self.stream, event.clone(), tick)?;
+            tips.push(next.tip);
             let inserted =
                 sqlx::query("INSERT INTO source_events(seq,body,tick,head,link) VALUES(?,?,?,?,?)")
                     .bind(next.tip.sequence)
@@ -112,7 +121,7 @@ impl Publisher {
             }
         }
         tx.commit().await?;
-        Ok(next)
+        Ok((next, tips))
     }
 
     // The fixture deliberately replays the prefix before extending it.

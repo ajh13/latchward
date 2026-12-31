@@ -118,9 +118,10 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   final writer lock. Exercise deferred commit failure and lost delivery.
 - [x] [Outstanding delivery](evidence/witness.md#outstanding-delivery) ·
   Commit exact request bytes before send and replay them after reply loss.
-- [ ] Persist the verified receipt and advance the cursor atomically.
-  Integrate safe producers, negotiation, delivery, lag and Red custody,
-  then restore. Test source restart with independent pins.
+- [x] [Atomic receipt cursor](evidence/witness.md#atomic-receipt-cursor) ·
+  Verify prior history, request and clock before committing the next proof.
+- [ ] Test source restart with independent pins. Integrate safe producers,
+  negotiation, delivery, lag and Red custody, then restore.
 
 ## Remaining v0.2 queue
 

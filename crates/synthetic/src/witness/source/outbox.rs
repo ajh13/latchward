@@ -10,23 +10,33 @@ impl Publisher {
         &mut self,
         db: &SqlitePool,
         challenge: Digest,
+        now: Sample,
         incident: impl FnOnce(&Fault),
     ) -> Result<Vec<u8>, Fault> {
-        let bytes = self.stage(db, challenge).await.inspect_err(incident)?;
+        self.sendable(db, challenge, now)
+            .await
+            .inspect_err(|error| {
+                self.report(*error);
+                incident(error);
+            })
+    }
+    async fn sendable(
+        &mut self,
+        db: &SqlitePool,
+        challenge: Digest,
+        now: Sample,
+    ) -> Result<Vec<u8>, Fault> {
+        self.ready(now)?;
+        let bytes = self.stage(db, challenge).await?;
         self.pending = Some(Digest::of(&bytes));
+        self.lag.begin(&bytes, now)?;
         Ok(bytes)
     }
 
     async fn stage(&self, db: &SqlitePool, challenge: Digest) -> Result<Vec<u8>, Fault> {
         let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-        self.verify(&mut tx).await?;
-        let number = self.cursor.number.checked_add(1).ok_or(Fault::Chain)?;
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM source_outbox")
-            .fetch_one(&mut *tx)
-            .await?;
-        if count != i64::from(self.cursor.number) + i64::from(self.pending.is_some()) {
-            return Err(Fault::Chain);
-        }
+        self.delivery_prefix(&mut tx).await?;
+        let number = self.position().number.checked_add(1).ok_or(Fault::Chain)?;
         let bytes = if let Some(digest) = self.pending {
             self.outstanding(&mut tx, number, digest).await?
         } else {
@@ -49,7 +59,7 @@ impl Publisher {
         Ok(bytes)
     }
 
-    async fn outstanding(
+    pub(super) async fn outstanding(
         &self,
         db: &mut SqliteConnection,
         number: u32,
@@ -63,7 +73,7 @@ impl Publisher {
         if Digest::of(&bytes) != digest {
             return Err(Fault::Chain);
         }
-        let manifest = Batch::decode(&bytes, self.stream, self.cursor)?.manifest();
+        let manifest = Batch::decode(&bytes, self.stream, self.position())?.manifest();
         if manifest.challenge.hex() != challenge {
             return Err(Fault::Chain);
         }
@@ -75,19 +85,19 @@ impl Publisher {
         // the independent head. Link the next contiguous prefix only.
         let events: Vec<Vec<u8>> =
             sqlx::query_scalar("SELECT body FROM source_events WHERE seq>? ORDER BY seq LIMIT ?")
-                .bind(self.cursor.tip.sequence)
+                .bind(self.position().tip.sequence)
                 .bind(MAX_ROWS as i64)
                 .fetch_all(&mut *db)
                 .await?;
         let mut rows = Vec::with_capacity(events.len());
-        let mut tip = self.cursor.tip;
+        let mut tip = self.position().tip;
         for bytes in events {
             let row = Row::link(self.stream, tip, Event::decode(&bytes)?)?;
             tip = row.tip();
             rows.push(row);
         }
         loop {
-            match Batch::new(self.stream, self.cursor, challenge, rows.clone()) {
+            match Batch::new(self.stream, self.position(), challenge, rows.clone()) {
                 Err(Fault::Size) if rows.len() > 1 => rows.truncate(rows.len() / 2),
                 result => return result?.encode(),
             }

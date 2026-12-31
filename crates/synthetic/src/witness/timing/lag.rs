@@ -28,6 +28,28 @@ impl Lag {
             catch_up: false,
         })
     }
+    // Keep speculative receipt progress private until the source commits.
+    pub(in crate::witness) fn staged(&self) -> Self {
+        Self {
+            clock: Freshness {
+                pins: self.clock.pins.clone(),
+                ..self.clock
+            },
+            pending: self.pending.clone(),
+            catch_up: self.catch_up,
+        }
+    }
+    pub(in crate::witness) fn pins(&self) -> &Verifier {
+        &self.clock.pins
+    }
+    // The source has already verified and committed the entire prefix.
+    // Broken timing blocks delivery credit without disabling containment writes.
+    pub(in crate::witness) fn published(&mut self, tip: Tip, tick: u64) {
+        if self.clock.seen.is_some_and(|last| last.tick > tick) {
+            self.lose_continuity();
+        }
+        self.pending.push_back((tip, tick));
+    }
     pub fn fault(&self) -> Option<Fault> {
         self.clock.fault()
     }
