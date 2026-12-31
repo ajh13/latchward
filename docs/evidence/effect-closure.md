@@ -85,3 +85,18 @@ duplicate and mixed proposals. This is an equality check on required
 permissions. It cannot authorize or spend them. Issuance must ensure
 each authority outlives the bound expiry. Broker admission must verify
 current grants, task, policy and STOP and spend the set atomically.
+
+## Scoped policy diagnostics
+
+The existing policy pin includes its Cedar schema. Changing that schema
+in place could strand a historical store before recovery. Use a separate
+schema and bundle fingerprint for scoped checks. Do not inherit a legacy
+allow. Evaluate every argument under its canonical destination and action,
+including downstream dependencies. A missing permit, forbid or evaluation
+error anywhere blocks the proposal. Collect bounded counts and commitments
+for audit without copying policy text or identifiers into events.
+
+These are local diagnostics. A successful diagnostic can report Pending
+only. It cannot spend a budget or approval, issue a permit or start an
+operation. Cutover must independently pin the reviewed policy and bind it
+to the new grants before use.

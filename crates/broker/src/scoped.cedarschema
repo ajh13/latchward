@@ -1,0 +1,11 @@
+entity Workload;
+entity Resource;
+action "request" appliesTo {
+    principal: Workload, resource: Resource,
+    context: {
+        task: String, verb: String, provider: String, kind: String,
+        destination: String, generation: Long, input: String,
+        lane: String, floor: String, effects: Set<String>,
+        standing: Bool, unmodeled: Bool, catalog_version: Long
+    }
+};

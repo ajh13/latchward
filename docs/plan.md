@@ -66,7 +66,9 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] [Scoped intent and permit requests](evidence/effect-closure.md#schema-2-binding)
   preserve original bindings, all paths and each argument in one set.
   Equality does not authorize admission.
-- [ ] Reviewed catalog publication, scoped grants, policy, review and
+- [x] [Scoped Cedar diagnostics](evidence/effect-closure.md#scoped-policy-diagnostics)
+  check every input with audited results, separate from the legacy bundle.
+- [ ] Reviewed catalog publication, scoped grants, pinned policy, review and
   atomic permits. Recheck the full binding at admission and dispatch.
 - [ ] Schema 2 cutover, executor enforcement and witnessed recovery.
 
