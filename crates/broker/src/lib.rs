@@ -11,8 +11,10 @@ mod identity;
 pub use identity::{Handle, Peer, Scope, Session};
 mod policy;
 mod recovery;
+mod scheduler;
 use latchward_core::*;
 pub use policy::Policy;
+pub use scheduler::RecoveryIncident;
 use sqlx::{
     Row, Sqlite, SqliteConnection as Db, SqlitePool, Transaction, sqlite::SqliteConnectOptions,
 };

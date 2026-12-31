@@ -90,6 +90,10 @@ impl Broker {
                             .fetch_one(&mut *db)
                             .await?;
                     data["recovery"] = json!(Digest::of(&body));
+                    data["slot"] = json!(hash(&(
+                        &plan.service.provider_id,
+                        &plan.environment.provider_id
+                    ))?);
                 }
                 let receipt: Option<String> =
                     sqlx::query_scalar("SELECT receipt FROM rollouts WHERE intent=?")

@@ -23,13 +23,16 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] **Interrupted cancellation** · Recover a signed seal after a failed
   broker commit. Require the exact spent cancellation admission before
   releasing the held slot, even after restart.
-- [ ] **Recovery scheduling and attested closure** · Bound repair attempts
-  and incident escalation. Never release on timeout.
+- [x] **Recovery scheduling** · [Worker tests](../crates/broker/src/tests/rollout/scheduler.rs)
+  cover startup, the first tick, queue expiry, retained incidents and
+  minute retries across restart. The fixture owner runs the worker.
+- [ ] **Attested closure** · Require independent evidence, a durable fence
+  and exact fresh consent. Surface incidents in the review UI.
 
 ## Remaining v0.2 queue
 
-1. [D17](decisions/0017-stop-reconciliation.md) restart scanning, bounded
-   repair, incident visibility, independently attested Unknown closure and
+1. [D17](decisions/0017-stop-reconciliation.md) review UI and independently
+   attested Unknown closure and
    repeat-review interlock. Verify crash boundaries before marking complete.
 2. [D18](decisions/0018-effect-closure.md) synthetic effect closure,
    permits and schema migration. Coordinate the rollback floor with D19.
