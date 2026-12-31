@@ -143,10 +143,33 @@ The owner must keep both provisioning and the independent head outside
 the worker. A contiguous position check and the expected last link
 guard each append. A failed or cancelled write blocks this handle. A
 failure to record returns an explicit outage to the owner. The tests
-retain the independent pin in memory. Full replay, outage notification,
-attempt timing and recovery still need evidence. No broker gate consumes
+retain the independent pin in memory. Outage notification, attempt timing
+and writable recovery still need evidence. No broker gate consumes
 the cursor yet. Position zero has no signed checkpoint.
 
 The fixture owner must withhold the sole append handle until provisioning
 finishes. Refuse a new monitor log if witness ingress or custody already
 exists. Preserve existing witness evidence for investigation.
+
+## Monitor replay
+
+Losing an alarm between runs must never reset the stream. Open the
+transport file read-only. Start at the independently pinned verifier
+and require the exact separately retained head, including its position.
+Check all records, links, checkpoint signatures and attempt transitions.
+Recover a pending identity or a recorded alert as evidence. Preserve
+the difference between an interrupted send and a known transport
+failure. Neither implies a successful delivery.
+
+This is an investigation boundary. It must work with the witness
+unavailable and must never grant a write handle, clear an external
+outage, renew freshness or release quarantine. A missing independent
+pin or a possible lost tail requires separate recovery authority.
+
+[Replay tests](../../crates/broker/src/tests/witness/history/replay.rs)
+cover a missing witness, equivocation commitments, a different verifier,
+a same-length fork, stale head and interior damage. Verify signed
+checkpoint succession and the exact history commitment offline. The
+request digest paired with a receipt is protected by that commitment.
+Rechecking full original event bytes requires the source or witness
+copy. Never infer a clean outage history from the readable prefix.

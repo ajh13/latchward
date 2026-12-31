@@ -9,7 +9,7 @@ use sqlx::{
 };
 use std::path::Path;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Alert {
     MissingBroker,
     MissingWitness,
