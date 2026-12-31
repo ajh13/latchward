@@ -60,8 +60,8 @@ A broker pause alone cannot prove that an already delivered ticket is inert.
 executor commit. A stale execution view must fail at the controller even
 after reopening the journal. The broker must display requested until the
 exact signed acknowledgement is durably recorded. In this fixture a pinned
-issuer/verifier pair identifies one generation. Changing generation is
-disabled. No provider handoff guarantee follows from this test.
+issuer/verifier pair identifies one generation. A generation change requires the separate replacement
+procedure below. No provider handoff guarantee follows from this test.
 
 ### Restore quarantine and epoch ordering
 
@@ -152,14 +152,14 @@ The evidence digest identifies the synthetic incident. It proves neither
 credential revocation nor operator consent. There is no agent or HTTP input.
 
 Use the immutable security event as the quarantine record, including on
-restore of a verified audit suffix. With one bound generation, any such
-event locks the whole fixture. Advance STOP under the same writer lock and
+restore of a verified audit suffix. A loss locks the whole fixture until a verified
+replacement switches both pins. Advance STOP under the same writer lock and
 report requested. An old acknowledgement, intact-looking database or late
 terminal proof cannot restore continuity. Preserve unresolved reservations
 and prior phase evidence. Without an executor fence a delayed ticket may
 still win at the old executor. Local quarantine cannot prove NeverStarted.
 
-Replacement stays disabled pending separate proof of revocation and audited
+Replacement requires separate proof of revocation and audited
 operator attestation. A replacement must never inherit old authority or
 resolve historical Unknown. A broker with no surviving store requires
 fresh enrollment and grants. An unwitnessed tail remains outside this test.
@@ -202,3 +202,21 @@ policy, STOP epoch, expiry and broker nonce. The typed target confirms
 the successor fingerprint. Keep this security event separate from ordinary
 approvals. An attestation cannot authorize a deployment, clear a slot,
 resume a generation or stand for another successor. Recheck at use.
+
+### Replacement and delayed evidence
+
+Reserve the attested request once in committed audit before provisioning.
+Recheck the exact generation, revocation, inventory, expiry and epoch.
+Initialize a fresh local journal paused at a higher epoch. Atomically
+switch both pins and record the successor under the broker writer. Require
+a new signed STOP acknowledgement before resume. Never transfer prior
+tickets, receipts, grants of execution or ledger authority to a new signer.
+Keep historical Unknown slots active. Reject old-generation messages,
+including terminal evidence arriving after the swap. A restored binding
+that disagrees with the retained generation history stays quarantined.
+
+A failed final audit can leave an unbound paused fixture on disk. The
+reservation remains spent. Discard the candidate and require fresh review.
+A process crash cannot recover its ephemeral identity without independently
+retained fixture inputs. No cleanup, attested Unknown closure or recovery
+from simultaneous loss of the broker and witness is claimed.

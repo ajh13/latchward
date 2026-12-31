@@ -10,10 +10,10 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] **Executor loss quarantine** · [Fixture tests](../crates/broker/src/tests/rollout/loss.rs)
   cover permanent loss evidence, retained slots and rejection of returning
   journals. A verified audit suffix carries quarantine across restore.
-- [ ] **Generation replacement after permanent loss** · [D17](decisions/0017-stop-reconciliation.md)
-  requires quarantine, revocation evidence and operator attestation before
-  executor replacement. Preserve historical Unknown. Broker loss requires
-  fresh enrollment and grants.
+- [x] **Generation replacement after permanent loss** · [Synthetic tests](../crates/broker/src/tests/rollout/replacement.rs)
+  verify revocation and passkey attestation before the pinned generation
+  changes. Prior Unknown slots stay held. Broker loss requires fresh
+  enrollment and grants.
 - [ ] **Recovery scheduling and attested closure** · Bound repair attempts
   and incident escalation. Never release on timeout.
 

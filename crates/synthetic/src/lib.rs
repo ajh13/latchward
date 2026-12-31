@@ -57,12 +57,24 @@ impl Controller {
         signer: Ed25519KeyPair,
         authority: Authority,
     ) -> Result<Self, Veto> {
+        Self::initialize(snapshot, issuer, path, signer, authority, None).await
+    }
+
+    /// A successor must be paused from its first durable journal entry.
+    pub async fn initialize(
+        snapshot: Snapshot,
+        issuer: Vec<u8>,
+        path: &std::path::Path,
+        signer: Ed25519KeyPair,
+        authority: Authority,
+        paused_epoch: Option<u32>,
+    ) -> Result<Self, Veto> {
         let state = State {
             control: EpochFence {
                 broker: Digest::of(&issuer),
                 executor: Digest::of(signer.public_key().as_ref()),
-                epoch: 1,
-                paused: false,
+                epoch: paused_epoch.unwrap_or(1),
+                paused: paused_epoch.is_some(),
             },
             current: snapshot.current.clone(),
             last_fence: 0,

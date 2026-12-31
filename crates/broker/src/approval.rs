@@ -111,9 +111,15 @@ impl Review {
         };
         let slot = hash(&(&p.service.provider_id, &p.environment.provider_id))?.hex();
         Ok(sqlx::query_as(
-            "SELECT a.intent,r.phase,a.active FROM admissions a JOIN rollouts r ON a.intent=r.intent
-             WHERE a.slot=? ORDER BY a.fence DESC LIMIT 1"
-        ).bind(slot).fetch_optional(db).await?)
+            "SELECT a.intent,CASE WHEN a.active AND NOT EXISTS(
+                 SELECT 1 FROM executor_control WHERE verifier=r.verifier
+             ) THEN 'Unknown' ELSE r.phase END,a.active
+             FROM admissions a JOIN rollouts r ON a.intent=r.intent
+             WHERE a.slot=? ORDER BY a.fence DESC LIMIT 1",
+        )
+        .bind(slot)
+        .fetch_optional(db)
+        .await?)
     }
     async fn status(&self, db: &mut Db) -> Result<Decision> {
         let i = match &self.subject {
@@ -172,7 +178,9 @@ impl Review {
         let action = match i.operation() {
             Operation::Deploy(p) => {
                 if let Some((id, phase, active)) = self.prior(&mut db).await? {
-                    let status = if active && matches!(phase.as_str(), "Executing" | "Approved") {
+                    let status = if active
+                        && matches!(phase.as_str(), "Executing" | "Approved" | "Unknown")
+                    {
                         "Unknown · held"
                     } else {
                         &phase
