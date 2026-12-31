@@ -3,13 +3,14 @@
 pub mod batch;
 pub mod monitor;
 pub mod store;
+pub mod timing;
 use latchward_core::{Digest, canonical};
 use serde::{Deserialize, Serialize};
 
 pub const EVENT_VERSION: u32 = 1;
 pub const MAX_EVENT_BYTES: usize = 16 * 1024;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     Storage,
     Signature,

@@ -173,3 +173,29 @@ checkpoint succession and the exact history commitment offline. The
 request digest paired with a receipt is protected by that commitment.
 Rechecking full original event bytes requires the source or witness
 copy. Never infer a clean outage history from the readable prefix.
+
+## Checkpoint time
+
+A duplicate can be authentic and hours old. The broker must pin a
+single outstanding canonical request and remember its first send time.
+Use trusted fixture samples with wall and monotonic seconds. A first
+transmission bounds a fresh challenge between send and verification.
+Require at most five seconds of absolute skew at **both** endpoints,
+including elapsed round-trip uncertainty. A backwards sample, broken
+receipt succession or impossible interval latches an integrity fault.
+
+For a repeat transmission the signing instant is ambiguous. Check that
+the signed time is possible over the original exchange, require
+nondecreasing witness time and verify the exact outstanding receipt.
+Give retries and duplicate confirmations no new freshness credit.
+The worker needs a new challenge. A verified time sample ages from the
+earliest possible instant with monotonic elapsed time. Never move the
+upper estimate of witness time backwards.
+
+[Timing tests](../../crates/broker/src/tests/witness/timing.rs) cover
+the inclusive five-second tolerance, uncertainty, delayed retries,
+changed requests, a due heartbeat at 900 seconds and stale proof at
+3,600. This clock starts at initial provisioning. The fixture supplies
+continuous elapsed seconds or signals loss of continuity. A detected
+fault remains latched. Restart catch-up, atomic persistence, independent
+alerts, pending-age accounting and enforcement are still separate.

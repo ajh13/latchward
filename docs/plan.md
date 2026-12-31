@@ -94,7 +94,9 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   records attempts, failures, matched receipts, repeats and alarms.
 - [x] [Read-only monitor replay](evidence/witness.md#monitor-replay)
   recovers signed positions, interruptions, failures and retained alarms.
-- [ ] Check heartbeat timing and lag, durable independent outage alerts
+- [x] [Checkpoint time](evidence/witness.md#checkpoint-time) · Exercise
+  fresh skew, replay without time credit, heartbeat due and idle expiry.
+- [ ] Check pending lag and catch-up, durable independent outage alerts
   and worker recovery against the verified monitor position.
 - [ ] Integrate safe producers, schema negotiation and transactional
   queue, delivery worker, lag and Red custody checks, then restore gates.
