@@ -210,9 +210,12 @@ impl Simulation {
             tx.rollback().await?;
             return b.veto(i, Veto::Evidence).await;
         }
+        // Only an Approved row can carry a live fence. Replay and
+        // uncertain attempts still face independent executor verification.
         let entry: Option<(i64, String, String)> = sqlx::query_as(
             "SELECT a.fence, r.commit_id, r.artifact FROM admissions a
-             JOIN rollouts r ON a.intent=r.intent WHERE a.active AND a.intent=? AND r.verifier=?",
+             JOIN rollouts r ON a.intent=r.intent WHERE a.active AND a.intent=? AND r.verifier=?
+             AND r.phase='Approved'",
         )
         .bind(&id)
         .bind(&self.verifier)
@@ -246,10 +249,10 @@ impl Simulation {
         };
         if fence != 0 {
             sqlx::query(
-                "UPDATE rollouts SET phase='Executing' WHERE intent=? AND phase='Approved'",
+                "UPDATE rollouts SET phase='Executing' WHERE intent=? AND phase='Approved' RETURNING 1",
             )
             .bind(&id)
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
         }
         let outcome = self.controller.execute(i, a, view).await;
@@ -387,10 +390,10 @@ impl Broker {
         let mut tx = self.begin().await?;
         let d = self.revalidate(&mut tx, i.task()).await?;
         if d == Decision::Allow {
-            sqlx::query("INSERT OR REPLACE INTO synthetic_admin VALUES(?,?)")
+            sqlx::query("INSERT OR REPLACE INTO synthetic_admin VALUES(?,?) RETURNING 1")
                 .bind(format!("{action:?}"))
                 .bind(change.hex())
-                .execute(&mut *tx)
+                .fetch_one(&mut *tx)
                 .await?;
         }
         self.event(&mut tx, Some(i), "simulated_admin", d).await?;
@@ -586,11 +589,13 @@ impl Simulation {
             .bind(canonical(&proof)?)
             .fetch_one(&mut *tx)
             .await?;
-        sqlx::query("UPDATE rollouts SET phase='NeverStarted',receipt=? WHERE intent=?")
-            .bind(hash(&proof)?.hex())
-            .bind(id.hex())
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE rollouts SET phase='NeverStarted',receipt=? WHERE intent=? RETURNING 1",
+        )
+        .bind(hash(&proof)?.hex())
+        .bind(id.hex())
+        .fetch_one(&mut *tx)
+        .await?;
         b.event(&mut tx, Some(i), "never_started", Decision::Allow)
             .await?;
         if let Some(c) = cancel {

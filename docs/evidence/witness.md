@@ -296,3 +296,24 @@ A failed restore must not be served as a recovered store.
 [Replacement tests](../../crates/broker/src/tests/rollout/replacement.rs)
 require the exact old issuer, verifier and epoch if either swap write
 was skipped. The new local candidate remains unbound.
+
+## Rollout transitions
+
+A missing transition to Executing must prevent start. Require the
+current Approved row before offering a live fence. Keep the executor's
+independent refusal of delayed tickets. In particular a failed journal
+commit followed by Unknown must never allow another start through
+the broker. Only reconciliation can settle that reservation.
+
+Require the NeverStarted phase update in the same broker transaction
+as release of the slot and retention of its signed proof. A failed
+projection keeps the slot held. A skipped simulated administration
+write must not manufacture a successful outcome or refund approval.
+
+[Transition tests](../../crates/broker/src/tests/rollout/immutable.rs)
+reproduce a rejected journal append followed by a restart and an
+attempt to use the same ticket. Only an active Approved row can
+supply a live fence. The executor continues to check delayed tickets.
+The executing audit attempt already commits separately. The rollout
+phase projection still commits after executor access. A failed broker
+commit in that window needs separate D17 evidence.
