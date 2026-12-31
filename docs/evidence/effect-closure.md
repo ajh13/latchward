@@ -69,3 +69,19 @@ Changing either branch invalidates the proof. The review bound counts
 distinct destination/action pairs including the root. It does not
 truncate graph inputs. This tests review eligibility only. At dispatch
 the executor must recompute the binding and use only the bound selector.
+
+## Schema-2 binding
+
+Keep scoped proposals a separate Rust type. They share the typed
+schema-1 validation and original intent fields, but cannot be passed
+to the old approval, admission or executor interfaces. The new plan
+hash covers the operation and complete envelope. A permit request
+commits to that proposal and all arguments for one resource/action.
+An input change anywhere must invalidate even an unrelated permit.
+Retain every per-input floor and effect set under a shared action.
+
+Compare the entire recomputed set and check expiry. Reject partial,
+duplicate and mixed proposals. This is an equality check on required
+permissions. It cannot authorize or spend them. Issuance must ensure
+each authority outlives the bound expiry. Broker admission must verify
+current grants, task, policy and STOP and spend the set atomically.
