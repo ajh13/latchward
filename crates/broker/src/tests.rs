@@ -790,3 +790,4 @@ mod incident;
 mod quarantine;
 mod rollout;
 mod rollout_authority;
+mod scoped_policy;

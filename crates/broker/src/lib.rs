@@ -16,7 +16,7 @@ mod recovery;
 pub use closure::ClosureRequest;
 mod scheduler;
 use latchward_core::*;
-pub use policy::Policy;
+pub use policy::{Policy, ScopedPolicy};
 pub use scheduler::RecoveryIncident;
 use sqlx::{
     Row, Sqlite, SqliteConnection as Db, SqlitePool, Transaction, sqlite::SqliteConnectOptions,
