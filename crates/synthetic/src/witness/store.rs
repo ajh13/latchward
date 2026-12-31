@@ -76,6 +76,20 @@ impl Verifier {
         proof: &[u8],
     ) -> Result<(Verified, Manifest), Fault> {
         let expected = Batch::decode(request, self.stream, prior)?.manifest();
+        let (verified, signed) = self.retained(prior, proof)?;
+        if signed != expected {
+            return Err(Fault::Chain);
+        }
+        Ok((verified, expected))
+    }
+
+    /// Authenticate a checkpoint in an externally pinned monitor history.
+    /// Only checked() above verifies the original request bytes.
+    pub(super) fn retained(
+        &self,
+        prior: Cursor,
+        proof: &[u8],
+    ) -> Result<(Verified, Manifest), Fault> {
         if proof.len() > super::MAX_EVENT_BYTES {
             return Err(Fault::Size);
         }
@@ -86,7 +100,9 @@ impl Verifier {
         let body = receipt.body;
         if body.witness != self.witness
             || body.verifier != Digest::of(&self.public)
-            || body.batch != expected
+            || body.batch.stream != self.stream
+            || body.batch.protocol != 1
+            || body.batch.before != prior
             || Some(body.number) != prior.number.checked_add(1)
         {
             return Err(Fault::Chain);
@@ -98,12 +114,12 @@ impl Verifier {
             Verified {
                 cursor: Cursor {
                     number: body.number,
-                    tip: expected.through,
+                    tip: body.batch.through,
                     checkpoint: Digest::of(proof),
                 },
                 at: body.at,
             },
-            expected,
+            body.batch,
         ))
     }
 }

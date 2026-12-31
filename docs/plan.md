@@ -92,8 +92,10 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   checks both copies and the prior pin in one witness snapshot.
 - [x] [Transport history](evidence/witness.md#monitor-transport-history)
   records attempts, failures, matched receipts, repeats and alarms.
-- [ ] Replay monitor history under independent pins. Check interrupted
-  attempts, retained quarantine, clock bounds and heartbeat alerts.
+- [x] [Read-only monitor replay](evidence/witness.md#monitor-replay)
+  recovers signed positions, interruptions, failures and retained alarms.
+- [ ] Check heartbeat timing and lag, durable independent outage alerts
+  and worker recovery against the verified monitor position.
 - [ ] Integrate safe producers, schema negotiation and transactional
   queue, delivery worker, lag and Red custody checks, then restore gates.
 

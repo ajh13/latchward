@@ -1,10 +1,12 @@
 //! Independent, single-writer transport log. No write to the source stream.
-use super::{Alert, Comparison, Monitor};
+mod replay;
+use super::{Alert, Comparison, Monitor, Verifier};
 use crate::witness::{
     Fault,
     batch::{Batch, Cursor, MAX_BYTES},
 };
 use latchward_core::{Digest, canonical, hash};
+pub use replay::Evidence;
 use serde::Serialize;
 use sqlx::{
     SqlitePool,
@@ -21,6 +23,11 @@ impl Head {
     pub fn position(self) -> u32 {
         self.position
     }
+    fn genesis(pins: &Verifier) -> Result<Self, Fault> {
+        let link =
+            hash(&("transport-genesis-v1", pins.identity()?)).map_err(|_| Fault::Encoding)?;
+        Ok(Self { position: 0, link })
+    }
     fn next(self, record: &[u8]) -> Result<Self, Fault> {
         let position = self.position.checked_add(1).ok_or(Fault::Chain)?;
         let link = hash(&("transport-link-v1", self, position, Digest::of(record)))
@@ -29,7 +36,8 @@ impl Head {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 enum Record {
     Attempt(Digest),
     Failure(Digest),
@@ -44,8 +52,8 @@ enum Record {
         conflict: Option<(Digest, Digest)>,
     },
 }
-#[derive(Clone, Copy)]
-enum Pending {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pending {
     Idle,
     Sending(Digest),
     Retry(Digest),
@@ -91,13 +99,12 @@ impl Monitor {
         sqlx::raw_sql(include_str!("history.sql"))
             .execute(&mut *tx)
             .await?;
-        let link =
-            hash(&("transport-genesis-v1", self.pins.identity()?)).map_err(|_| Fault::Encoding)?;
+        let head = Head::genesis(&self.pins)?;
         tx.commit().await?;
         Ok(Recording {
             monitor: self,
             pool,
-            head: Head { position: 0, link },
+            head,
             pending: Pending::Idle,
             blocked: None,
         })
