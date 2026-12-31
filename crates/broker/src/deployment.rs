@@ -28,6 +28,7 @@ impl Simulation {
             issuer.public_key().as_ref().to_vec(),
             path,
             signer,
+            b.authority.clone(),
         )
         .await
         .map_err(|_| Error::Input)?;
@@ -101,7 +102,16 @@ impl Simulation {
             return b.veto(i, Veto::Signature).await;
         };
         // Same local writer ordering as dispatch. No RPC or live provider.
-        let loaded = Controller::load(snapshot, broker, path, signer, expected, floor).await;
+        let loaded = Controller::load(
+            snapshot,
+            broker,
+            path,
+            signer,
+            b.authority.clone(),
+            expected,
+            floor,
+        )
+        .await;
         match loaded {
             Ok(controller) => {
                 b.event(&mut tx, Some(i), "executor_load", Decision::Allow)

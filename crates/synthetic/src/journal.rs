@@ -2,11 +2,13 @@
 //! The fixture retains the expected head and signer independently on restart.
 use super::*;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqliteSynchronous};
+use sqlx::{Connection, SqliteConnection};
 use std::path::{Path, PathBuf};
 
 pub(super) struct Journal {
     pool: SqlitePool,
     path: PathBuf,
+    authority: Authority,
     head: Vec<u8>,
     sequence: i64,
     pub(super) available: bool,
@@ -24,7 +26,7 @@ async fn connect(path: &Path, create: bool) -> Result<SqlitePool, Veto> {
 }
 
 impl Journal {
-    pub async fn create(path: &Path) -> Result<Self, Veto> {
+    pub async fn create(path: &Path, authority: Authority) -> Result<Self, Veto> {
         let pool = connect(path, true).await?;
         // Never adopt an existing executor's history as a fresh generation.
         sqlx::raw_sql(
@@ -38,6 +40,7 @@ impl Journal {
         Ok(Self {
             pool,
             path: path.into(),
+            authority,
             head: Vec::new(),
             sequence: 0,
             available: true,
@@ -60,17 +63,32 @@ impl Journal {
         // state. A stale writer cannot commit after an intervening fence.
         // Cancellation or a failed commit requires verified reload before reuse.
         self.available = false;
+        // Use a fresh connection to keep the attachment scoped to this
+        // append. SQLite holds the authority read lock through the effect.
+        let id = generation(state.control.broker, signer.public_key().as_ref())
+            .map_err(|_| Veto::Evidence)?;
+        let mut db = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new()
+                .filename(&self.path)
+                .create_if_missing(false)
+                .synchronous(SqliteSynchronous::Full),
+        )
+        .await
+        .map_err(|_| Veto::Evidence)?;
+        self.authority.attach(&mut db, id).await?;
         let result = sqlx::query(
-            "INSERT INTO journal SELECT ?,?,?
-             WHERE COALESCE((SELECT max(seq) FROM journal),0)=?
+            "INSERT INTO main.journal SELECT ?,?,?
+             WHERE EXISTS(SELECT 1 FROM authority.binding WHERE id=? AND loss IS NULL)
+             AND COALESCE((SELECT max(seq) FROM journal),0)=?
              AND COALESCE((SELECT signature FROM journal ORDER BY seq DESC LIMIT 1),x'')=?",
         )
         .bind(seq)
         .bind(bytes)
         .bind(&signature)
+        .bind(id.hex())
         .bind(self.sequence)
         .bind(&self.head)
-        .execute(&self.pool)
+        .execute(&mut db)
         .await
         .map_err(|_| Veto::Evidence)?;
         if result.rows_affected() != 1 {
@@ -85,7 +103,7 @@ impl Journal {
     pub async fn reload(&mut self, verifier: &[u8]) -> Result<State, Veto> {
         self.available = false;
         self.pool.close().await;
-        let (loaded, state) = Self::open(&self.path, verifier).await?;
+        let (loaded, state) = Self::open(&self.path, verifier, self.authority.clone()).await?;
         if loaded.sequence != self.sequence || loaded.head != self.head {
             return Err(Veto::Evidence);
         }
@@ -114,15 +132,20 @@ impl Journal {
         verifier: &[u8],
         slot: &Snapshot,
         expected: Digest,
+        authority: Authority,
     ) -> Result<(Self, State), Veto> {
-        let (journal, state) = Self::open(path, verifier).await?;
+        let (journal, state) = Self::open(path, verifier, authority).await?;
         if journal.checkpoint(slot)? != expected {
             return Err(Veto::Evidence);
         }
         Ok((journal, state))
     }
 
-    async fn open(path: &Path, verifier: &[u8]) -> Result<(Self, State), Veto> {
+    async fn open(
+        path: &Path,
+        verifier: &[u8],
+        authority: Authority,
+    ) -> Result<(Self, State), Veto> {
         let pool = connect(path, false).await?;
         let rows: Vec<(i64, Vec<u8>, Vec<u8>)> =
             sqlx::query_as("SELECT seq,body,signature FROM journal ORDER BY seq")
@@ -149,6 +172,7 @@ impl Journal {
             Self {
                 pool,
                 path: path.into(),
+                authority,
                 head,
                 sequence,
                 available: true,
