@@ -51,6 +51,16 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   cover reservation failure, exit before signing, dispatch before start,
   a lost start and failed seal audit. Independent fixture pins required.
 
+## D18 follow-up
+
+- [x] **Bounded topology** · [Core tests](../crates/core/src/closure/tests.rs)
+  exercise reachability, path floors, SCC depth and raw limits.
+  [Resolver assumptions](evidence/effect-closure.md) require trusted facts.
+- [ ] Catalog identity, aliases, typed root diff and finite Red envelopes.
+- [ ] Reviewed catalog publication, scoped grants, policy, review and
+  atomic permits. Recheck the full binding at admission and dispatch.
+- [ ] Schema 2 cutover, executor enforcement and witnessed recovery.
+
 ## Remaining v0.2 queue
 
 1. [D18](decisions/0018-effect-closure.md) synthetic effect closure,
