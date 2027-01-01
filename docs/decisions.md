@@ -58,6 +58,7 @@ These are open decisions. D13 still governs the fixture-only implementation.
 - [D15 · When may staging update without a prompt?](decisions/0015-staging-grant.md)
 - [D16 · What happens to the incumbent broker?](decisions/0016-broker-transition.md)
 - [D20 · Who authorizes the first schema-2 catalog?](decisions/0020-first-catalog.md)
+- [D21 · Match typed predicates and authorize exact visits](decisions/0021-typed-predicates.md)
 
 ## Approved v0.2 designs
 

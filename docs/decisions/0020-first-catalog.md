@@ -20,59 +20,130 @@ likewise cannot install a policy.
 
 ## Recommendation
 
-Make the initial trust assumption explicit in the fixture. The fixture
-owner supplies an immutable manifest independently of the broker database,
-requester and candidate. Model this as a precondition established outside
-the system under test, like the independent executor identity in
-[D17](0017-stop-reconciliation.md). There is no runtime installer, default
-maintainer, agent tool or fallback on an empty database.
+Provision one independently reviewed fixture manifest outside the broker.
+Give its maintainer a single expiring right to **request** the exact first
+release. The existing operator must approve its complete Red intent. This
+proposal depends on [D19 synchronous Red custody](0019-audit-custody.md)
+and the [D21 predicate proposal](0021-typed-predicates.md). Keep publication
+disabled until the prerequisites in the [plan](../plan.md#publication-and-migration-blockers)
+are implemented and tested.
 
-The manifest commits to the fixture owner and generation, existing operator
-verifier, separately enrolled maintainer identity, exact initial inventory,
-schema floor, resolver version, administrative catalog and scoped Cedar
-bundle digests. Include the exact first candidate digest, grant bounds and
-expiry. The administrative catalog covers the full effects of the initial
-`inventory.map` and `policy.grant` requests. It confers no data access,
-standing privilege, policy replacement, recovery authority or permission
-to change its own pins.
+The owner establishes the snapshot outside the system under test. No
+runtime installer, agent tool, default maintainer or empty-store fallback.
+The administrative catalog covers the complete effects of the initial
+`inventory.map` publication and separate `policy.grant` requests. It confers
+no data access or general policy replacement right. Bind the independent
+grant review to the manifest. Never derive it from the old grant database.
 
-1. **Before admission**, verify the independent manifest and the
-   [D19](0019-audit-custody.md) checkpoint for this owner and generation.
-   Anchor the manifest commitment with the schema floor. For migration,
-   first freeze requests, fence STOP, invalidate previous authority and
-   reconcile old reservations as specified in D18. Preserve budget
-   history and held slots. No new operation may run while stopped.
-2. **After explicit resume and executor acknowledgement**, enable only
-   the pinned administrative scope. The initial condition includes an
-   independently reviewed, expiring schema-2 request grant for the
-   maintainer, limited to publishing the exact candidate once. Require
-   evidence of that grant review tied to the manifest. Never derive it
-   from the old grant database. Issue a fresh sender-bound task at the
-   current epoch. The maintainer cannot approve it.
-3. **Publish under the prior authority.** Derive the exact Red
-   `inventory.map` intent from the pinned administrative view. Require
-   explicit zero-error permissions and fresh operator passkey consent.
-   Display actor, old and new versions and digests, changed mappings,
-   sensitivity, rules, limits, reason and expiry. Consume approval and
-   reserve once. Record admission and obtain synchronous witness custody.
-   Revalidate the pins, grant, task, epoch and expected predecessor
-   before committing the change. No candidate rule participates in
-   authorization. A race loser is audited and cannot retry spent consent.
-4. **Keep ordinary access disabled** until the publication outcome and
-   release are witnessed. Data grants require distinct reviewed Red
-   `policy.grant` requests, fresh IDs and attenuated tasks. If the fixture
-   needs an initial grant issuer, pin its separately reviewed and bounded
-   request grant in the same manifest. It cannot grant to itself, extend
-   bootstrap authority or use the publication grant. Retire each initial
-   permission on use or expiry. Later catalog updates require the current
-   trusted catalog and fresh independent authority.
+### Bind one release
 
-The witness records custody. It cannot appoint the maintainer. Missing
-pins, expired initial authority, replay, partial activation, a lost reply
-or a restored earlier snapshot never recreate an initial grant. Keep
-unresolved work held for D17 reconciliation and apply D19 quarantine
-and dual control on restore. Broker loss requires fresh enrollment
-under a new generation. Never reset the same generation to first use.
+Compute one domain-separated release digest over a canonical, versioned
+tuple. Include owner, stream generation, release number, catalog bytes,
+Cedar bundle bytes, both Cedar schemas
+([base](../../crates/broker/src/policy.cedarschema) and
+[scoped](../../crates/broker/src/scoped.cedarschema)), catalog and intent
+schema identifiers and digests, resolver version, exact predecessor
+release digest and monotone schema floor. Pin the witness event schema
+in the manifest too. Use typed, length-delimited component commitments
+in a fixed order. Reject missing, extra, duplicate, ambiguous or
+incompatible components. A change to any member changes the release.
+
+The administrative snapshot is the first predecessor. The initial
+manifest pins its digest and the permitted first successor. Keep the
+manifest digest outside the release tuple to avoid circular references.
+Stage validated bytes immutably by digest. One conditional transaction
+switches the active release pointer, its floor and the recorded outcome
+together. Readers resolve every member through that one pointer. No
+independent policy, schema or catalog switch. This initial right covers
+only the pre-reviewed first bundle. Later changes require the preceding
+release's explicit authority for every affected administrative action,
+including policy changes. The current broker cannot rotate a stored
+policy pin.
+
+### Startup and independent authority
+
+- **Required input.** Supply the expected manifest digest through a
+  trusted fixture-owner input outside the broker store on every create
+  and open. Recompute it over the supplied canonical manifest bytes.
+  Bind owner, generation, inventory, administrative and first release
+  digests, schema floor, witness and monitor pins, operator verifier,
+  enrolled maintainer identity, separately reviewed grant IDs, predicates,
+  budgets, revocation status, validity interval and pin generation.
+  Neither a local row nor the candidate may choose the expected digest.
+- **Create once.** Require a fresh path and independently confirmed unused
+  generation. Record the genesis manifest commitment and floor. Obtain signed custody
+  before enabling requests. An interrupted create enters recovery. Never
+  retry it as an empty installation.
+- **Open existing.** Require an existing initialized store. Never create a
+  file, run initialization DDL, seed rows or install defaults on open.
+  Verify the manifest, active release bytes, supported schemas, floor and
+  generation against a fresh independent checkpoint. Refuse startup if
+  the witness is unavailable or a checkpoint, pin or history is missing,
+  stale or inconsistent. Preserve local containment and evidence repair.
+- **Consumption.** Through a separately authorized recovery verifier,
+  compare the complete witnessed history from genesis with the retained
+  monitor head and local tail. Derive initial grant consumption from
+  witnessed reservations keyed by owner, generation, manifest and grant
+  ID. A witnessed spend is permanent. A local spend awaiting custody,
+  possible lost tail or ambiguous history blocks reuse and startup until
+  resolved. Absence from a stale copy cannot prove unused authority.
+  The delivery worker gains no readback. Broker loss requires a new
+  generation, fresh enrollment and grant review.
+- **Separation.** Pin an operator verifier distinct from the maintainer.
+  One maintainer holding separate keys cannot provide independent review.
+  Require independently controlled fixture roles. Record opaque maintainer
+  and operator IDs, operator verifier fingerprint, manifest and release
+  digests, prior authority, review evidence, decision and reason in the
+  witnessed security history. Never export passkey material.
+- **Pin lifecycle.** Rotate through a separately approved Red transition
+  binding the old and new pins, effective generation, revocations and
+  predecessor. Witness the transition before switching the external input.
+  Fail closed on disagreement. Recheck revocation and expiry before issue,
+  reservation and use. Revocation before use invalidates outstanding
+  authority. Expiry has no extension, including after STOP or downtime.
+  Rotation never renews a grant or unspends it. Lost trust requires D19
+  dual-control recovery. The bootstrap grant cannot rotate its own pins.
+
+### Publication ceremony
+
+1. For migration, freeze ordinary work, obtain effective executor STOP,
+   reconcile invalidated reservations under [D17](0017-stop-reconciliation.md),
+   invalidate schema-1 authority and synchronously anchor D18's floor.
+   Preserve held slots and charges. After explicit resume and executor
+   acknowledgement allow only the pinned administrative scope. Issue a
+   fresh sender-bound task under the reviewed schema-2 grant.
+2. The broker reads bounded candidate bytes, rejects noncanonical input,
+   validates schemas, typed predicates, aliases, graph limits, resolver
+   compatibility and Cedar with zero errors. Recompute every digest
+   locally. Derive the displayed diff from those same retained bytes and
+   the verified predecessor. Show exact old and new digests, mapping,
+   sensitivity, rule, policy, schema and limit changes, actors, effects,
+   obligations, reason and expiry. Discard caller-supplied hashes and diff
+   text as evidence. Rehash before use.
+3. Resolve the complete closure under the prior authority only. Require
+   explicit zero-error Cedar authorization for every affected action,
+   all permits and fresh operator passkey approval of the exact Red
+   intent. Atomically reserve once, consume approval, grant and permits,
+   and record admission. Obtain synchronous witness custody outside the
+   writer lock. Before switching, reacquire the writer and recheck the
+   reservation, witnessed receipt, bytes, task, grant, pins, revocation,
+   predecessor, expiry, floor and STOP epoch. Only one publisher can win.
+4. Require synchronous custody of the outcome and bounded release decision
+   before returning a result or enabling ordinary access. Revalidate again
+   after waiting. Data grants require separate Red `policy.grant` review,
+   new IDs and attenuated tasks. If needed, pin a separate initial issuer
+   with its own expiring single-use grant. No self-grant, standing
+   administrative authority, transfer between grants or recovery powers.
+
+### Interrupted or refused publication
+
+| Boundary | Required disposition |
+| --- | --- |
+| Invalid candidate, policy refusal or operator rejection before reservation | Audit the rejection. Leave the predecessor active. Discard the challenge. No spend or automatic retry. Require fresh review if still eligible. |
+| Expiry, revocation, rejection of custody or STOP during the admission wait | No switch. Burn reserved authority permanently. Record abort if non-execution is proven. Keep Unknown held otherwise. Enforce local STOP immediately and report requested until executor acknowledgement. |
+| Crash before switch commit | Verify local and witnessed history. A proven uncommitted switch leaves the predecessor active. Preserve every committed spend. If the reservation or outcome is uncertain, quarantine and reconcile without another publication attempt. |
+| Crash after switch commit, before reply | Verify the exact committed successor and recover its existing outcome. Complete custody and release checks only. Never rerun the switch or roll back the floor. |
+| STOP, expiry or custody loss after switch, before release | Keep the committed history, withhold release and ordinary access, record the interruption and reconcile. No timeout, refund or automatic resume. A conflicting history requires D19 recovery. |
 
 ## Alternatives and consequences
 
@@ -104,6 +175,12 @@ These are proposed tests. None has run or counts toward a gate.
 - `restore_cannot_reseed_catalog` checks missing and rolled-back stores,
   stale checkpoints and a crash after publication before release.
   Recover the existing outcome or quarantine. Never publish twice.
+- `release_is_indivisible` changes each component and replaces staged bytes
+  after review. Verify the diff, release identity and predecessor check.
+- `opening_never_initializes` removes the store, external pin or witness.
+  Check that no file, grant or authority is seeded.
+- `witnessed_spend_survives_pin_rotation` exercises stale restoration,
+  role overlap, pre-use revocation, expiry and both sides of switch commit.
 
 Assert the denial and bounded audit evidence in every negative case.
 For unavailable audit storage assert no effect and an independent

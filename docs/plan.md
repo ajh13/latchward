@@ -132,6 +132,54 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   retries. Integrate safe producers, negotiation, lag and Red custody,
   then restore.
 
+## Publication and migration blockers
+
+These are open requirements for [D20](decisions/0020-first-catalog.md)
+and [D21](decisions/0021-typed-predicates.md). Neither proposal grants
+authority. The following work needs review before implementation.
+
+- [ ] **Rotate policy on an existing store.** [Broker startup](../crates/broker/src/lib.rs)
+  pins the policy fingerprint and rejects a mismatch. There is no rotation
+  path. Reopening with new bytes cannot publish a release. Require an
+  atomic predecessor-authorized transition, independently pinned startup
+  and witnessed consumption. Never delete or reseed the store to change pins.
+- [ ] **Carry recovery evidence in custody.** The current [D19 event](../crates/synthetic/src/witness.rs)
+  lacks explicit slot, fence, ticket digest, recovery pin and policy bundle
+  digest. A policy version and generic evidence digest cannot reconstruct
+  those bindings. Version the event and deploy compatible validators,
+  witness readers and monitor first. Require synchronous Red custody
+  before cutover. Preserve the original immutable stream.
+- [ ] **Account for permanently Stale slots.** The [repeat decision](../crates/broker/src/deployment.rs)
+  checks every attributable approved reservation. Pre-pin history missing
+  its nonce commitment or a missing admission with no fence leaves a slot
+  permanently `Stale` once replay and busy checks clear. A fresh approval
+  cannot repair that history. If attribution itself is missing, quarantine
+  the ambiguity. Never infer success or a free slot from absence.
+
+### Proposed Red retirement for terminal legacy history only
+
+Freeze the exact slot at effective STOP. Require continuous independently
+verified history, executor identity and fence evidence, plus a signed
+terminal receipt, proven NeverStarted or an already validated terminal
+attestation for every reservation. Any active reservation, unresolved
+Unknown, conflicting proof or unprovable terminal state keeps the slot
+held. Neither timeout nor retirement closes Unknown.
+
+Require fresh Red passkey review of the slot, generation, chain head,
+terminal evidence, fence high-water mark, reason and proposed retirement
+boundary. Apply D19 dual control when recovery is involved. Obtain
+synchronous witness custody and recheck all facts under the serialized
+writer before recording a permanent retirement marker. Witness the result
+before reuse. Preserve the full history, consumed nonces and fence floor.
+Require a newer epoch, fresh grants and new admissions for future work.
+Retirement cannot authorize an old request or clear other slots.
+
+No backfill. The only exception proposed is a nonce commitment derived
+from a retained record whose reconstructed canonical intent hashes to
+the exact audited intent digest. Append the verified derivation as separate
+witnessed evidence. Never rewrite a row or invent a missing admission,
+fence, ticket, pin or outcome. Any mismatch leaves the slot blocked.
+
 ## Remaining v0.2 queue
 
 1. [D18](decisions/0018-effect-closure.md) synthetic effect closure,
