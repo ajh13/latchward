@@ -370,3 +370,132 @@ async fn successor_cannot_supply_or_erase_historical_closure_authority() {
     assert_eq!(event["new"], "RolledBack");
     assert_eq!(successor.controller.executions(), 0);
 }
+
+#[tokio::test]
+async fn replacement_rechecks_attested_baseline_during_install() {
+    use crate::replacement::Candidate;
+    let (l, i) = lost_terminal(true).await;
+    let id = i.digest().unwrap();
+    let stale = Candidate::propose(&l.b, snapshot()).await.unwrap();
+    super::replacement::attest(&l, &stale).await;
+    let request = l.b.closure_request(id).await.unwrap();
+    let digest = request.digest().unwrap().hex();
+    let (review, mut key) = ceremony(&l, &request);
+    let a = assertion(&review, &mut key, &digest).await;
+    assert_eq!(
+        review.finish(Action::Approve, &digest, &a).await.unwrap(),
+        Decision::Approved
+    );
+    let path = l.dir.path().join("contradictory");
+    let prior = l.sim.controller.checkpoint().unwrap();
+    assert!(matches!(
+        stale.install(&l.b, &path).await,
+        Err(Error::Refused(Decision::Denied))
+    ));
+    assert!(!path.exists());
+    assert!(matches!(
+        Candidate::propose(&l.b, snapshot()).await,
+        Err(Error::Refused(Decision::Denied))
+    ));
+    let log = l.b.timeline().await.unwrap();
+    assert!(
+        log.iter()
+            .rev()
+            .take(2)
+            .all(|e| e["kind"] == "replacement_rejected" && e["result"] == "Denied")
+    );
+    assert!(!log.iter().any(|e| e["kind"] == "executor_replaced"));
+    assert_eq!(l.sim.controller.checkpoint().unwrap(), prior);
+    Candidate::propose(&l.b, l.sim.controller.snapshot.clone())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn replacement_review_identifies_unresolved_reservation() {
+    let (l, i) = lost_terminal(false).await;
+    let candidate = crate::replacement::Candidate::propose(&l.b, snapshot())
+        .await
+        .unwrap();
+    let (auth, passkey, _) = operator_fixture();
+    let review = Review::replacement(
+        l.b.clone(),
+        candidate.request().clone(),
+        auth,
+        passkey,
+        "https://operator.example.test".into(),
+    );
+    let summary = review.summary().await.unwrap()["fields"].to_string();
+    assert!(summary.contains("Unknown") && summary.contains(&i.digest().unwrap().hex()));
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT active FROM admissions")
+            .fetch_one(&l.b.pool)
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn closure_rejects_observation_conflicting_with_verified_start() {
+    for field in ["at", "previous_ledger", "ledger", "fence"] {
+        let mut l = lab_with(Some(cold_start::identity())).await;
+        let (i, _) = l.start().await;
+        let id = i.digest().unwrap();
+        let generation = l.sim.generation().unwrap();
+        l.clock.store(16, SeqCst);
+        l.sim
+            .controller
+            .verify_health(id, 16, true, old())
+            .await
+            .unwrap();
+        l.b.record_executor_loss(generation, Digest::of(b"lost"))
+            .await
+            .unwrap();
+        l.b.revoke_lost_executor(generation).await.unwrap();
+        let prior = l.sim.controller.checkpoint().unwrap();
+        let db = SqlitePool::connect_with(
+            SqliteConnectOptions::new().filename(
+                l.dir
+                    .path()
+                    .join(format!("fixture-{}.db", generation.hex())),
+            ),
+        )
+        .await
+        .unwrap();
+        let bytes: Vec<u8> = sqlx::query_scalar("SELECT body FROM observations WHERE start=1")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        let mut body: latchward_synthetic::Observation = serde_json::from_slice(&bytes).unwrap();
+        match field {
+            "at" => body.at += 1,
+            "previous_ledger" => body.previous_ledger = Some(Digest::of(b"other")),
+            "ledger" => body.ledger = Digest::of(b"other"),
+            _ => body.fence += 1,
+        }
+        let message = canonical(&("service-observation-v1", &body)).unwrap();
+        let signature = cold_start::identity().try_sign(&message).unwrap();
+        sqlx::query("DROP TRIGGER immutable")
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE observations SET body=?,signature=? WHERE start=1")
+            .bind(canonical(&body).unwrap())
+            .bind(signature.as_ref())
+            .execute(&db)
+            .await
+            .unwrap();
+        refused(&l.b, l.b.closure_request(id).await, Decision::Denied).await;
+        assert_eq!(
+            l.b.timeline().await.unwrap().last().unwrap()["kind"],
+            "closure_rejected"
+        );
+        assert_eq!(l.sim.controller.checkpoint().unwrap(), prior);
+        assert!(
+            sqlx::query_scalar::<_, bool>("SELECT active FROM admissions")
+                .fetch_one(&l.b.pool)
+                .await
+                .unwrap()
+        );
+    }
+}

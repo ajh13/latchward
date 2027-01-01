@@ -62,7 +62,12 @@ impl Delivery {
         self.blocked = match result {
             // The outbox and cursor are revalidated on every attempt.
             // Retrying delivery grants no protected access during an outage.
-            Ok(_) | Err(Incident::Unavailable | Incident::Source(Fault::Storage)) => None,
+            Ok(_)
+            | Err(
+                Incident::Unavailable
+                | Incident::Source(Fault::Storage)
+                | Incident::Witness(Fault::Storage),
+            ) => None,
             Err(reason) => Some(reason),
         };
         result.inspect_err(incident)

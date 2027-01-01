@@ -1,5 +1,5 @@
-//! Single-writer synthetic publication. The caller stages the decision
-//! and hands over its transaction. No external access while it is held.
+//! Single-writer synthetic publication. The publisher owns the writer
+//! and stages a trusted fixture decision in the same transaction. No external access while it is held.
 mod outbox;
 mod receipts;
 mod reopen;
@@ -11,7 +11,7 @@ use super::{
 };
 use latchward_core::{Digest, hash};
 pub use reopen::SourcePin;
-use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
+use sqlx::{Connection, SqliteConnection, SqlitePool};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Head {
@@ -78,16 +78,20 @@ impl Publisher {
         self.head.tip
     }
 
-    /// Consume the only commit path. An error drops the whole transaction.
+    /// Only trusted fixture decision DML belongs in the callback.
     /// The publisher advances only after SQLite confirms the commit.
     pub async fn commit(
         &mut self,
-        tx: Transaction<'_, Sqlite>,
+        db: &mut SqliteConnection,
         events: &[Event],
         tick: u64,
+        decide: impl AsyncFnOnce(&mut SqliteConnection) -> Result<(), Fault>,
         incident: impl FnOnce(&Fault),
     ) -> Result<Tip, Fault> {
-        let (next, tips) = self.publish(tx, events, tick).await.inspect_err(incident)?;
+        let (next, tips) = self
+            .publish(db, events, tick, decide)
+            .await
+            .inspect_err(incident)?;
         for tip in tips {
             self.lag.published(tip, tick);
         }
@@ -96,14 +100,21 @@ impl Publisher {
     }
     async fn publish(
         &self,
-        mut tx: Transaction<'_, Sqlite>,
+        db: &mut SqliteConnection,
         events: &[Event],
         tick: u64,
+        decide: impl AsyncFnOnce(&mut SqliteConnection) -> Result<(), Fault>,
     ) -> Result<(Head, Vec<Tip>), Fault> {
         if events.is_empty() {
             return Err(Fault::Schema);
         }
+        // RELEASE of a nested savepoint is not a durable commit.
+        if db.is_in_transaction() {
+            return Err(Fault::Storage);
+        }
+        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
         self.verify(&mut tx, |_, _| {}).await?;
+        decide(&mut tx).await?;
         let mut tips = Vec::with_capacity(events.len());
         let mut next = self.head;
         for event in events {

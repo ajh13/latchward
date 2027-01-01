@@ -23,14 +23,21 @@ async fn decide(
     events: &[Event],
     tick: u64,
 ) -> std::result::Result<Tip, Fault> {
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await.unwrap();
-    sqlx::query("INSERT INTO decisions DEFAULT VALUES")
-        .execute(&mut *tx)
-        .await
-        .unwrap();
+    let mut connection = db.acquire().await.unwrap();
     let mut alarms = vec![];
     let result = publisher
-        .commit(tx, events, tick, |a| alarms.push(*a))
+        .commit(
+            &mut connection,
+            events,
+            tick,
+            async |tx| {
+                sqlx::query("INSERT INTO decisions DEFAULT VALUES")
+                    .execute(tx)
+                    .await?;
+                Ok(())
+            },
+            |a| alarms.push(*a),
+        )
         .await;
     assert_eq!(
         alarms,
@@ -178,3 +185,32 @@ mod delivery;
 mod outbox;
 mod receipts;
 mod restart;
+
+#[tokio::test]
+async fn savepoint_cannot_advance_source_head() {
+    use sqlx::Acquire;
+    let (_dir, mut p, db) = setup().await;
+    let mut outer = db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let mut incidents = vec![];
+    let mut nested = outer.begin().await.unwrap();
+    let result = p
+        .commit(
+            &mut nested,
+            &[event()],
+            1,
+            async |tx| {
+                sqlx::query("INSERT INTO decisions DEFAULT VALUES")
+                    .execute(tx)
+                    .await?;
+                Ok(())
+            },
+            |a| incidents.push(*a),
+        )
+        .await;
+    nested.commit().await.unwrap();
+    outer.rollback().await.unwrap();
+    assert_eq!(counts(&db).await, (0, 0));
+    assert_eq!(p.tip(), start().tip);
+    assert_eq!(result, Err(Fault::Storage));
+    assert_eq!(incidents, [Fault::Storage]);
+}

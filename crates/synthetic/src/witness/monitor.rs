@@ -28,6 +28,7 @@ pub enum Comparison {
     Duplicate,
 }
 struct Match {
+    before: Cursor,
     request: Digest,
     at: u32,
     proof: Vec<u8>,
@@ -117,10 +118,20 @@ impl Monitor {
             return Err(Alert::Invalid);
         }
         let digest = Digest::of(request);
-        let duplicate = self
-            .matched
-            .as_ref()
-            .is_some_and(|prior| prior.request == digest && prior.proof == proof);
+        let duplicate = if let Some(prior) = self.matched.as_ref().filter(|m| m.request == digest) {
+            if prior.proof != proof {
+                // Verify against the original predecessor. Only a second
+                // authentic signature over this exact request proves a fork.
+                self.pins
+                    .verify(prior.before, request, proof)
+                    .map_err(|_| Alert::Invalid)?;
+                self.conflict = Some((Digest::of(proof), self.last.checkpoint));
+                return Err(Alert::Conflict);
+            }
+            true
+        } else {
+            false
+        };
         let next = if duplicate {
             None
         } else {
@@ -140,8 +151,10 @@ impl Monitor {
         let number = next.map_or(self.last, |v| v.cursor()).number;
         self.compare_copy(number, proof).await?;
         if let Some(verified) = next {
+            let before = self.last;
             self.last = verified.cursor();
             self.matched = Some(Match {
+                before,
                 request: digest,
                 at: verified.at(),
                 proof: proof.to_vec(),

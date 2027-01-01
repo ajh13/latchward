@@ -463,3 +463,56 @@ async fn abandoned_committed_dispatch_cannot_be_recreated() {
             .unwrap()
     );
 }
+
+async fn sealed_fixture() -> (Lab, Digest) {
+    let mut l = lab().await;
+    let i = l.plan(1);
+    l.ticket(&i).await;
+    l.b.stop().await.unwrap();
+    l.sim.sync_control(&l.b).await.unwrap();
+    l.sim.reconcile_stopped(&l.b, &i).await.unwrap();
+    (l, i.digest().unwrap())
+}
+
+#[tokio::test]
+async fn seals_reject_updates_deletion_and_replacement() {
+    let (l, id) = sealed_fixture().await;
+    sqlx::query("INSERT INTO admissions(intent,active) VALUES('other',0)")
+        .execute(&l.b.pool)
+        .await
+        .unwrap();
+    for sql in [
+        "UPDATE seals SET proof=x'00'",
+        "DELETE FROM seals",
+        "INSERT OR REPLACE INTO seals SELECT intent,x'00' FROM seals",
+        "INSERT OR REPLACE INTO seals(rowid,intent,proof) SELECT rowid,'other',x'00' FROM seals",
+    ] {
+        let error = sqlx::query(sql).execute(&l.b.pool).await.unwrap_err();
+        assert!(error.to_string().contains("seal"));
+        assert_eq!(l.b.signed_outcome(id).await.unwrap(), Some(Phase::Aborted));
+        assert_eq!(l.sim.controller.executions(), 0);
+        assert_eq!(
+            l.b.timeline().await.unwrap().last().unwrap()["kind"],
+            "never_started"
+        );
+    }
+}
+
+#[tokio::test]
+async fn seal_readback_requires_audited_proof_digest() {
+    let (mut l, id) = sealed_fixture().await;
+    sqlx::raw_sql("DROP TRIGGER IF EXISTS seal_immutable; UPDATE seals SET proof=x'00'")
+        .execute(&l.b.pool)
+        .await
+        .unwrap();
+    refused(&l.b, l.sim.repair(&l.b, id).await, Decision::Denied).await;
+    refused(&l.b, l.b.terminal(id).await, Decision::Denied).await;
+    let log = l.b.timeline().await.unwrap();
+    assert!(
+        log.iter()
+            .rev()
+            .take(2)
+            .all(|e| e["kind"] == "history_conflict")
+    );
+    assert_eq!(l.sim.controller.executions(), 0);
+}
