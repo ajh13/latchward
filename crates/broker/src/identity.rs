@@ -67,13 +67,15 @@ impl Broker {
             return Err(Error::Input);
         }
         let mut tx = self.begin().await?;
-        sqlx::query("INSERT INTO agents(sender,workload,expires,restricted) VALUES(?,?,?,?)")
-            .bind(p.0.hex())
-            .bind(workload)
-            .bind(expires)
-            .bind(tier == Tier::Restricted)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO agents(sender,workload,expires,restricted) VALUES(?,?,?,?) RETURNING 1",
+        )
+        .bind(p.0.hex())
+        .bind(workload)
+        .bind(expires)
+        .bind(tier == Tier::Restricted)
+        .fetch_one(&mut *tx)
+        .await?;
         self.identity_event(&mut tx, "enroll", p, None, Decision::Allow)
             .await?;
         tx.commit().await?;
@@ -135,8 +137,8 @@ impl Broker {
         }
         let h = Handle(Zeroizing::new((self.ids)()?));
         let id = Digest::of(&(self.ids)()?).hex();
-        sqlx::query("INSERT INTO tasks(handle,id,sender,grant_id,rev,epoch,expires,budget) VALUES(?,?,?,?,?,?,?,?)")
-        .bind(h.key()).bind(id).bind(p.0.hex()).bind(s.grant).bind(g.try_get::<u32,_>("rev")?).bind(g.try_get::<u32,_>("epoch")?).bind(s.expires).bind(s.budget).execute(db).await?;
+        sqlx::query("INSERT INTO tasks(handle,id,sender,grant_id,rev,epoch,expires,budget) VALUES(?,?,?,?,?,?,?,?) RETURNING 1")
+        .bind(h.key()).bind(id).bind(p.0.hex()).bind(s.grant).bind(g.try_get::<u32,_>("rev")?).bind(g.try_get::<u32,_>("epoch")?).bind(s.expires).bind(s.budget).fetch_one(db).await?;
         Ok(h)
     }
     pub async fn authenticate(
@@ -257,9 +259,9 @@ impl Broker {
     }
     pub async fn revoke_task(&self, s: &Session) -> Result<()> {
         let mut tx = self.begin().await?;
-        sqlx::query("UPDATE tasks SET active=0 WHERE id=?")
+        sqlx::query("UPDATE tasks SET active=0 WHERE id=? RETURNING 1")
             .bind(&s.task.principal.task)
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
         self.identity_event(
             &mut tx,

@@ -199,3 +199,261 @@ changed requests, a due heartbeat at 900 seconds and stale proof at
 continuous elapsed seconds or signals loss of continuity. A detected
 fault remains latched. Restart catch-up, atomic persistence, independent
 alerts, pending-age accounting and enforcement are still separate.
+
+## Oldest pending age
+
+A partial acknowledgement must never reset the age of the remaining
+rows. Track each committed link with its original monotonic sample.
+Never use event wall time, a retry or first poll to establish that
+sample. A batch must match a prefix of these commitments, including
+the exact terminal hash. A heartbeat already in flight when an event
+commits can still confirm the earlier head. It cannot drain that row.
+
+Check the threshold before advancing on a receipt, even if no poll
+ran while the reply was pending. At 300 seconds block until verified
+catch-up. Keep the block across partial progress even when the new
+oldest pending event is young. A stale idle checkpoint also requires
+catch-up. No status here establishes authority or satisfies the Red
+synchronous obligation.
+
+[Lag cases](../../crates/broker/src/tests/witness/lag.rs) check
+299 and 300 seconds, an unpolled boundary, a heartbeat racing a commit,
+a signed different prefix and a late retry that drains the backlog
+while the checkpoint remains stale. The component models one run
+with trusted, ordered commit observations in memory. Atomic publication,
+durable queue recovery and audited broker enforcement are still open.
+
+## Source transaction
+
+A broker decision must never outlive a failed audit write. On a fresh
+synthetic source, consume the caller's SQLite writer transaction.
+Validate every event under the fixture reader version, append each
+canonical event with its chain position and commit only after the
+whole group succeeds. Roll back the decision and every earlier row on
+any error. Send nothing inside the transaction. Use the immutable
+rows themselves as the queue.
+
+Retain the source head independently of the file in this exercise.
+Bind the clock run and pre-commit tick with the event position. Fail
+closed on a changed stream or damaged prefix. Signal rejected writes
+to the fixture owner outside the rolled-back transaction. Never
+initialize over a populated source or enroll an existing legacy log.
+
+[Publisher tests](../../crates/broker/src/tests/witness/source.rs)
+use a disposable decision table, a pinned v1 reader and an independent
+clock run ID. The publisher checks the full prefix on every new group.
+This is linear in the current log size and holds the writer for the
+check. A cancelled commit with an uncertain outcome requires comparing
+the file with independent evidence before further work. Any head
+mismatch prevents extension. No automatic repair.
+
+The source models storage only. It relies on a trusted producer for
+event meaning, independent opaque identifiers and the tick immediately
+before commit. The existing broker still writes its legacy audit rows.
+No cutover, schema upgrade, active delivery or end-to-end gate credit.
+
+## Ignored evidence writes
+
+A synthetic SQLite fault can skip an insert and return success. Require
+a row for every mandatory audit or proof append. Drop the transaction
+if a row is missing. A failed audit cannot certify its own failure.
+Require an explicit storage error, unchanged history and no access
+or slot release. If the independent executor fails to retain a service
+observation, the broker can still audit that denial.
+
+[Broker and executor cases](../../crates/broker/src/tests/rollout/immutable.rs)
+cover reservation state, ticket and recovery records, local audit,
+export, start observation, seal and signed terminal proof. The journal
+already checks the affected row count. The [witness test](../../crates/broker/src/tests/witness.rs)
+requires custody and ingress together before returning a receipt.
+The [transport test](../../crates/broker/src/tests/witness/history.rs)
+blocks an unrecorded attempt without moving the monitor pin. These
+tests inject a skipped write in a disposable database. They do not
+prove isolation from a malicious database administrator.
+
+[Authorization write cases](../../crates/broker/src/tests/authority_writes.rs)
+check that an ignored request binding, task charge or grant debit
+prevents fake GitHub access. If an approval spend fails, the reservation,
+task charge and success event must all roll back. A subsequent successful
+reservation still consumes the approval exactly once. Preserve storage
+failures as unavailable, with no claim that issuance or revocation
+succeeded. This does not resolve GitHub handoff atomicity.
+
+## Required control changes
+
+Distinguish an unbound broker from a bound executor whose target update
+was skipped. Check binding under the same writer lock before changing
+the target. A skipped epoch advance, target or pause flag must never
+produce a successful control event. If only the executor committed the
+fence, retain the broker request for exact resynchronization. Restore
+must verify that no active grant remains. A failed generation swap
+retains the old pins, quarantine and spent attestation.
+
+[Control tests](../../crates/broker/src/tests/quarantine.rs) require
+a storage error without false success and verify resynchronization.
+A failed STOP request leaves the prior committed state in force.
+A failed restore must not be served as a recovered store.
+[Replacement tests](../../crates/broker/src/tests/rollout/replacement.rs)
+require the exact old issuer, verifier and epoch if either swap write
+was skipped. The new local candidate remains unbound.
+
+## Rollout transitions
+
+A missing transition to Executing must prevent start. Require the
+current Approved row before offering a live fence. Keep the executor's
+independent refusal of delayed tickets. In particular a failed journal
+commit followed by Unknown must never allow another start through
+the broker. Only reconciliation can settle that reservation.
+
+Require the NeverStarted phase update in the same broker transaction
+as release of the slot and retention of its signed proof. A failed
+projection keeps the slot held. A skipped simulated administration
+write must not manufacture a successful outcome or refund approval.
+
+[Transition tests](../../crates/broker/src/tests/rollout/immutable.rs)
+reproduce a rejected journal append followed by a restart and an
+attempt to use the same ticket. Only an active Approved row can
+initiate a dispatch. The executor continues to check delayed tickets.
+
+## Dispatch commit boundary
+
+A deferred constraint can let the phase update succeed and fail only at
+commit. A pending audit event alone cannot authorize a start in that
+window. Commit Executing before handoff, then recheck current authority
+under the broker writer lock. A crash between those steps must leave a
+held reservation with no way to reconstruct dispatch authority.
+
+The [dispatch regressions](../../crates/broker/src/tests/rollout/immutable.rs)
+cover three boundaries.
+
+- `failed_executing_commit_prevents_executor_start` reproduced one start
+  before the fix. The pending attempt survives. A failed phase commit
+  now leaves Approved and zero starts.
+- `dispatch_rechecks_stop_revocation_and_policy_after_commit` interposes
+  STOP, grant revocation or a changed policy pin before delivery. The
+  final writer lock spans the executor call. This is local fixture
+  behavior only. Revisit the protocol before any RPC.
+- `abandoned_committed_dispatch_cannot_be_recreated` drops the one-use
+  handoff. A retry gets fence zero. Reconciliation returns Unknown
+  and retains the slot. A later failure recording an executor outcome
+  likewise leaves a durable dispatch attempt for lookup.
+
+## Outstanding delivery
+
+A lost response after witness commit can leave a longer source prefix
+waiting for delivery. Changing the old range or heartbeat challenge on
+retry would fork the stream. Persist one exact request before returning
+bytes, pin its digest outside the file for this run, and validate it
+against the original source on retry. A failed local commit must
+release no bytes. Keep transport failures out of the replicated queue.
+
+[Outbox tests](../../crates/broker/src/tests/witness/source/outbox.rs)
+exercise the [source writer](../../crates/synthetic/src/witness/source/outbox.rs)
+and a separately provisioned synthetic witness.
+
+- `lost_reply_resends_exact_prefix_even_after_more_commits` covers a
+  heartbeat, one event and 129 events. The first request holds at most
+  128 events and 256 KiB. New commits do not change its bytes. The
+  witness returns its original receipt and retains one copy.
+- `outbox_must_commit_before_delivery` rejects both a skipped insert
+  and a deferred commit failure. The decision and event remain queued.
+- `damaged_or_replaced_pending_range_never_rebatches` simulates missing
+  events and removal or substitution of a request, even with matching
+  replacement digest and challenge. Check the incident callback on each
+  failure. Durable independent alert delivery is separate work.
+
+This proves request persistence for one running publisher. The pending
+digest and source head are independently retained in memory. For cursor advancement see [atomic receipt cursor](#atomic-receipt-cursor).
+Restart and automatic delivery are separate gates. No broker access or release depends on this fixture yet.
+
+## Atomic receipt cursor
+
+The signed receipt itself is the next durable cursor. A reply can
+arrive after another source commit, with a stale signature or just
+before a local disk failure. Recheck local continuity, the prior cursor,
+the exact outstanding request and the time sample under the writer lock. Publish the proposed progress and clock
+state together only after the receipt commits. No new source event
+is generated by delivery.
+
+[Receipt tests](../../crates/broker/src/tests/witness/source/receipts.rs)
+exercise the [commit path](../../crates/synthetic/src/witness/source/receipts.rs).
+
+- `receipt_is_the_cursor_and_does_not_ack_later_events` leaves the next
+  event pending, protects stored proofs and rejects a reused challenge.
+- `failed_receipt_commit_leaves_original_request_and_no_credit` retries
+  after ignored inserts and deferred constraint errors. A retry confirms
+  custody without supplying a fresh time anchor.
+- `forged_or_stale_receipt_cannot_advance` latches an integrity fault
+  for signature tampering, a previous receipt or excessive skew.
+- `signed_successor_cannot_bridge_missing_local_confirmation` rejects
+  a valid reply after the local prefix loses a signed checkpoint.
+
+The source records commit ticks even during delivery quarantine. Each
+attempt replays the full local history under the writer lock. This is
+a single-run synthetic proof with linear verification cost. A failed
+write raises a fixture incident. Application access, independent alerts,
+monitor agreement, recovery and automatic delivery remain separate.
+
+## Source restart
+
+Reopening a healthy source requires an independently retained high-water
+mark. A complete older database can pass local chain checks. Refuse a
+different prefix, signer, run, schema or pending request. Verify the
+full file before resuming one writer. Restore no freshness credit from
+disk. Preserve the original exchange for retry and require verified
+catch-up before reporting healthy progress. This is separate from an
+exit from quarantine.
+
+[Restart cases](../../crates/broker/src/tests/witness/source/restart.rs)
+exercise [source reopen](../../crates/synthetic/src/witness/source/reopen.rs).
+
+- `source_reopens_after_lost_reply_and_needs_fresh_catch_up` drops the
+  publisher and closes the connection pool. Rebuild pending positions
+  and original ticks from verified rows. A pending heartbeat still
+  returns its original proof. Only a fresh challenge and a drained
+  backlog clear the timing block.
+- `source_restart_rejects_stale_pins_wrong_run_clock_and_schema` rejects
+  an earlier outbox state, changed verifier, different clock run,
+  backwards sample and lost immutability guard.
+- `valid_older_source_or_substituted_delivery_cannot_pass_reopen` and
+  `different_valid_receipt_at_same_position_fails_source_reopen` reject
+  individually valid histories against the expected commitment.
+
+A trusted fixture owner retains a fixed-size pin in memory outside
+SQLite, including source head, schema, receipt cursor, clock observations
+and pending digest. Require the latest healthy pin, continuous clock
+run, exclusive writer and independent incident status. The pin cannot
+resolve an ambiguous local commit, joint rollback or a lost clock.
+No process-death recovery of that owner, monitor agreement, application
+access decision or automatic quarantine exit is proven.
+
+## Monitored delivery attempt
+
+A source can have a valid signed checkpoint even when the monitor
+observes a different signed checkpoint at the same position. Report a
+successful attempt only after the exact bytes committed by the publisher
+match the independently read copy and the monitor records the match.
+Check recipient identity before disclosing the request. Keep witness
+submission outside the source transaction. A lost reply must leave one
+retryable request and an independent failure record.
+
+[Attempt tests](../../crates/broker/src/tests/witness/source/delivery.rs)
+use a [fixture coordinator](../../crates/synthetic/src/witness/delivery.rs)
+with one provisioned append handle and a separate recording monitor.
+
+- `wrong_witness_pin_never_receives_metadata` checks identity before
+  disclosure and verifies zero witness ingress.
+- `monitored_delivery_survives_offline_and_lost_reply` verifies the
+  independent retry record, one stored copy and subsequent catch-up.
+- `forked_independent_copy_blocks_success_after_source_commit` compares
+  two valid signatures over the same range with different times. Retain
+  both proof digests and the previous independently confirmed position.
+- `delivery_refuses_credit_if_either_local_commit_fails` permits exact
+  retransmission after a failed source write. Losing the monitor commit
+  leaves an open attempt and blocks further delivery through this handle.
+
+An incident callback reports each failure to the fixture owner.
+Cancellation leaves the coordinator blocked. A source cursor or local
+backlog status alone cannot establish monitored custody. This synchronous
+fixture does not schedule delivery, persist independent notifications,
+repair interrupted monitor history or authorize application access.

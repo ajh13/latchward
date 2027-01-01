@@ -8,6 +8,40 @@ pub struct Simulation {
     pub(super) issuer: Ed25519KeyPair,
     pub(super) verifier: Vec<u8>,
 }
+// The live fence belongs only to the caller that committed the transition.
+// Recovery can look up evidence, but cannot reconstruct this one-shot handoff.
+pub(super) struct Start<'a> {
+    simulation: &'a mut Simulation,
+    broker: &'a Broker,
+    intent: &'a Intent,
+    admission: &'a Signed<Admission>,
+    fence: i64,
+}
+
+impl Start<'_> {
+    pub(super) async fn deliver(self) -> Result<Phase> {
+        let Self {
+            simulation,
+            broker: b,
+            intent: i,
+            admission: a,
+            fence,
+        } = self;
+        // Hold the second writer lock through the bounded local journal commit.
+        // Lock order is broker then executor. No network access.
+        let (tx, mut view) = simulation.dispatch_view(b, i, a, "Executing").await?;
+        if view.fence != fence {
+            view.fence = 0;
+        }
+        let outcome = simulation.controller.execute(i, a, view).await;
+        tx.commit().await?;
+        match outcome {
+            Ok(receipt) => b.accept(i, &receipt).await,
+            Err(v) => b.veto(i, v).await,
+        }
+    }
+}
+
 impl Simulation {
     pub async fn new(b: &Broker, snapshot: Snapshot, path: &Path) -> Result<Self> {
         let signer = Ed25519KeyPair::generate().map_err(|_| Error::Input)?;
@@ -189,14 +223,48 @@ impl Simulation {
         i: &Intent,
         a: &Signed<Admission>,
     ) -> Result<Phase> {
+        self.prepare_start(b, i, a).await?.deliver().await
+    }
+
+    pub(super) async fn prepare_start<'a>(
+        &'a mut self,
+        b: &'a Broker,
+        i: &'a Intent,
+        a: &'a Signed<Admission>,
+    ) -> Result<Start<'a>> {
         b.phase(i, Phase::Executing).await?;
-        // Hold the serialized control view through the bounded local journal commit.
-        // Lock order is broker then executor. No network access.
-        let mut tx = self.bound_tx(b, Some(i)).await?;
-        let id = i.digest()?.hex();
-        let (paused, epoch): (bool, u32) = sqlx::query_as("SELECT paused,epoch FROM control")
+        let (mut tx, view) = self.dispatch_view(b, i, a, "Approved").await?;
+        if view.fence != 0 {
+            sqlx::query(
+                "UPDATE rollouts SET phase='Executing' WHERE intent=? AND phase='Approved' RETURNING 1",
+            )
+            .bind(i.digest()?.hex())
             .fetch_one(&mut *tx)
             .await?;
+        }
+        tx.commit().await?;
+        Ok(Start {
+            simulation: self,
+            broker: b,
+            intent: i,
+            admission: a,
+            fence: view.fence,
+        })
+    }
+
+    async fn dispatch_view(
+        &self,
+        b: &Broker,
+        i: &Intent,
+        a: &Signed<Admission>,
+        phase: &str,
+    ) -> Result<(Transaction<'static, Sqlite>, ExecutionView)> {
+        let mut tx = self.bound_tx(b, Some(i)).await?;
+        let id = i.digest()?.hex();
+        let (paused, epoch, pin): (bool, u32, String) =
+            sqlx::query_as("SELECT paused,epoch,policy FROM control")
+                .fetch_one(&mut *tx)
+                .await?;
         let Operation::Deploy(plan) = i.operation() else {
             tx.rollback().await?;
             return b.veto(i, Veto::State).await;
@@ -210,17 +278,24 @@ impl Simulation {
             tx.rollback().await?;
             return b.veto(i, Veto::Evidence).await;
         }
+        // Replays still face independent executor verification with fence zero.
         let entry: Option<(i64, String, String)> = sqlx::query_as(
             "SELECT a.fence, r.commit_id, r.artifact FROM admissions a
-             JOIN rollouts r ON a.intent=r.intent WHERE a.active AND a.intent=? AND r.verifier=?",
+             JOIN rollouts r ON a.intent=r.intent WHERE a.active AND a.intent=? AND r.verifier=?
+             AND r.phase=?",
         )
         .bind(&id)
         .bind(&self.verifier)
+        .bind(phase)
         .fetch_optional(&mut *tx)
         .await?;
         let mut live = b.revalidate(&mut tx, i.task()).await?;
         if live == Decision::Allow {
-            live = Broker::scope_status(&mut tx, i).await?;
+            live = if i.task().policy_version != b.policy.revision || pin != b.policy.fingerprint {
+                Decision::Stale
+            } else {
+                Broker::scope_status(&mut tx, i).await?
+            };
         }
         // A missing active entry yields fence zero, which the executor rejects.
         let mut fence = 0;
@@ -230,7 +305,9 @@ impl Simulation {
             {
                 live = Decision::Stale;
             }
-            fence = current;
+            if current == a.body.fence && current > 0 {
+                fence = current;
+            }
         }
         // STOP is enforced independently against the locked control view.
         if !matches!(live, Decision::Allow | Decision::Stopped) {
@@ -244,20 +321,7 @@ impl Simulation {
             epoch,
             fence,
         };
-        if fence != 0 {
-            sqlx::query(
-                "UPDATE rollouts SET phase='Executing' WHERE intent=? AND phase='Approved'",
-            )
-            .bind(&id)
-            .execute(&mut *tx)
-            .await?;
-        }
-        let outcome = self.controller.execute(i, a, view).await;
-        tx.commit().await?;
-        match outcome {
-            Ok(receipt) => b.accept(i, &receipt).await,
-            Err(v) => b.veto(i, v).await,
-        }
+        Ok((tx, view))
     }
     pub async fn health(
         &mut self,
@@ -323,11 +387,11 @@ impl Broker {
                 return Err(Error::Refused(Decision::UnknownResource));
             }
         }
-        sqlx::query("INSERT INTO deployment_scope VALUES(?,?,?)")
+        sqlx::query("INSERT INTO deployment_scope VALUES(?,?,?) RETURNING 1")
             .bind(hash(&s.service)?.hex())
             .bind(hash(&s.environment)?.hex())
             .bind(hash(&s.source.repository)?.hex())
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
         self.event(&mut tx, None, "bind", Decision::Allow).await?;
         tx.commit().await?;
@@ -387,10 +451,10 @@ impl Broker {
         let mut tx = self.begin().await?;
         let d = self.revalidate(&mut tx, i.task()).await?;
         if d == Decision::Allow {
-            sqlx::query("INSERT OR REPLACE INTO synthetic_admin VALUES(?,?)")
+            sqlx::query("INSERT OR REPLACE INTO synthetic_admin VALUES(?,?) RETURNING 1")
                 .bind(format!("{action:?}"))
                 .bind(change.hex())
-                .execute(&mut *tx)
+                .fetch_one(&mut *tx)
                 .await?;
         }
         self.event(&mut tx, Some(i), "simulated_admin", d).await?;
@@ -581,16 +645,18 @@ impl Simulation {
             tx.rollback().await?;
             return b.veto(i, Veto::Fence).await;
         }
-        sqlx::query("INSERT INTO seals(intent,proof) VALUES(?,?)")
+        sqlx::query("INSERT INTO seals(intent,proof) VALUES(?,?) RETURNING 1")
             .bind(id.hex())
             .bind(canonical(&proof)?)
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
-        sqlx::query("UPDATE rollouts SET phase='NeverStarted',receipt=? WHERE intent=?")
-            .bind(hash(&proof)?.hex())
-            .bind(id.hex())
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE rollouts SET phase='NeverStarted',receipt=? WHERE intent=? RETURNING 1",
+        )
+        .bind(hash(&proof)?.hex())
+        .bind(id.hex())
+        .fetch_one(&mut *tx)
+        .await?;
         b.event(&mut tx, Some(i), "never_started", Decision::Allow)
             .await?;
         if let Some(c) = cancel {

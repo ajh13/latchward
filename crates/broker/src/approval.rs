@@ -391,11 +391,13 @@ impl Review {
                 if status == Decision::Pending {
                     let ttl = if i.lane() == Lane::Red { 300 } else { 600 };
                     let until = i.binding().expires.min(b.now().saturating_add(ttl));
-                    sqlx::query("INSERT INTO approvals(intent,valid_until) VALUES(?,?)")
-                        .bind(digest)
-                        .bind(until)
-                        .execute(&mut *tx)
-                        .await?;
+                    sqlx::query(
+                        "INSERT INTO approvals(intent,valid_until) VALUES(?,?) RETURNING 1",
+                    )
+                    .bind(digest)
+                    .bind(until)
+                    .fetch_one(&mut *tx)
+                    .await?;
                     Decision::Approved
                 } else {
                     status

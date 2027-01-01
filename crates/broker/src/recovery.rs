@@ -93,10 +93,10 @@ impl Broker {
             expires: i.binding().expires,
             epoch: t.epoch,
         };
-        sqlx::query("INSERT INTO tickets(intent,body) VALUES(?,?)")
+        sqlx::query("INSERT INTO tickets(intent,body) VALUES(?,?) RETURNING 1")
             .bind(ticket.intent.hex())
             .bind(destination.ticket(&ticket)?)
-            .execute(&mut *db)
+            .fetch_one(&mut *db)
             .await?;
         let record = Record {
             generation: latchward_synthetic::generation(Digest::parse(&issuer)?, key)?,
@@ -121,10 +121,10 @@ impl Broker {
             interruption_seconds: p.interruption_seconds,
             evidence: p.evidence,
         };
-        sqlx::query("INSERT INTO recovery(intent,body) VALUES(?,?)")
+        sqlx::query("INSERT INTO recovery(intent,body) VALUES(?,?) RETURNING 1")
             .bind(i.digest()?.hex())
             .bind(canonical(&record)?)
-            .execute(db)
+            .fetch_one(db)
             .await?;
         Ok(())
     }

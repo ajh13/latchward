@@ -55,12 +55,12 @@ impl Authority {
         };
         let message = canonical(&("service-observation-v1", &body)).map_err(|_| Veto::Evidence)?;
         let signature = signer.try_sign(&message).map_err(|_| Veto::Signature)?;
-        sqlx::query("INSERT INTO authority.observations VALUES(?,?,?,?)")
+        sqlx::query("INSERT INTO authority.observations VALUES(?,?,?,?) RETURNING 1")
             .bind(body.intent.hex())
             .bind(start)
             .bind(canonical(&body).map_err(|_| Veto::Evidence)?)
             .bind(signature.as_ref())
-            .execute(db)
+            .fetch_one(db)
             .await
             .map_err(|_| Veto::Evidence)?;
         Ok(())

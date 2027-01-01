@@ -1,7 +1,9 @@
 //! D19 synthetic custody protocol. Broker and witness must accept the
 //! exact same canonical event bytes before committing a row.
 pub mod batch;
+pub mod delivery;
 pub mod monitor;
+pub mod source;
 pub mod store;
 pub mod timing;
 use latchward_core::{Digest, canonical};

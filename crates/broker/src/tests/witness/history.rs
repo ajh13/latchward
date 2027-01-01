@@ -145,3 +145,22 @@ async fn late_monitor_cannot_erase_an_unobserved_delivery() {
     assert_eq!(result, "Appended");
 }
 mod replay;
+
+#[tokio::test]
+async fn skipped_attempt_blocks_delivery_and_preserves_pin() {
+    let (_dir, _, mut w, db) = setup().await;
+    let before = w.head();
+    sqlx::query(
+        "CREATE TRIGGER offline BEFORE INSERT ON transport BEGIN SELECT RAISE(IGNORE); END",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        w.attempt(&batch(stream(), start(), 1)).await,
+        Err(Alert::Offline)
+    );
+    assert_eq!(w.cursor().err(), Some(Alert::Offline));
+    assert!(w.head() == before);
+    assert!(entries(&db).await.is_empty());
+}

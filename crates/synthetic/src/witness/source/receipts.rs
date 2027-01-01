@@ -1,0 +1,106 @@
+use super::*;
+use crate::witness::batch::MAX_BYTES;
+
+impl Publisher {
+    /// Last committed position, even during quarantine. No access authority.
+    pub fn position(&self) -> Cursor {
+        self.lag.position()
+    }
+
+    pub(super) fn ready(
+        &mut self,
+        now: Sample,
+    ) -> Result<crate::witness::timing::lag::Backlog, Fault> {
+        if let Some(error) = self.blocked.or(self.lag.fault()) {
+            return Err(error);
+        }
+        if now.tick < self.head.tick {
+            return Err(Fault::Clock);
+        }
+        self.lag.status(now)
+    }
+    pub(super) fn report(&mut self, fault: Fault) {
+        if fault != Fault::Storage {
+            self.blocked.get_or_insert(fault);
+        }
+    }
+
+    // Recheck prior receipts against the independent cursor and their
+    // original canonical requests. No progress is inferred from storage.
+    pub(super) async fn delivery_prefix(&self, db: &mut SqliteConnection) -> Result<(), Fault> {
+        self.verify(db, |_, _| {}).await?;
+        self.receipt_prefix(db).await
+    }
+
+    pub(super) async fn receipt_prefix(&self, db: &mut SqliteConnection) -> Result<(), Fault> {
+        let (requests, proofs): (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM source_outbox),count(*) FROM source_receipts",
+        )
+        .fetch_one(&mut *db)
+        .await?;
+        if proofs != i64::from(self.position().number)
+            || requests != proofs + i64::from(self.pending.is_some())
+        {
+            return Err(Fault::Chain);
+        }
+        let mut prior = Cursor::genesis(self.stream)?;
+        for number in 1..=self.position().number {
+            let (request, proof, digest, challenge): (Vec<u8>, Vec<u8>, String, String) = sqlx::query_as(
+                "SELECT request,proof,digest,challenge FROM source_outbox JOIN source_receipts USING(number)
+                 WHERE number=? AND length(request)<=? AND length(proof)<=?"
+            ).bind(number).bind(MAX_BYTES as i64).bind(MAX_EVENT_BYTES as i64)
+            .fetch_optional(&mut *db).await?.ok_or(Fault::Chain)?;
+            let (verified, manifest) = self.lag.pins().checked(prior, &request, &proof)?;
+            if digest != Digest::of(&request).hex() || challenge != manifest.challenge.hex() {
+                return Err(Fault::Chain);
+            }
+            prior = verified.cursor();
+        }
+        if prior != self.position() {
+            return Err(Fault::Chain);
+        }
+        Ok(())
+    }
+
+    pub async fn acknowledge(
+        &mut self,
+        db: &SqlitePool,
+        proof: &[u8],
+        now: Sample,
+        incident: impl FnOnce(&Fault),
+    ) -> Result<Credit, Fault> {
+        let (next, credit) = self.advance(db, proof, now).await.inspect_err(|error| {
+            self.report(*error);
+            incident(error);
+        })?;
+        self.lag = next;
+        self.pending = None;
+        Ok(credit)
+    }
+
+    async fn advance(
+        &mut self,
+        db: &SqlitePool,
+        proof: &[u8],
+        now: Sample,
+    ) -> Result<(Lag, Credit), Fault> {
+        self.ready(now)?;
+        let digest = self.pending.ok_or(Fault::Replay)?;
+        let number = self.position().number.checked_add(1).ok_or(Fault::Chain)?;
+        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+        self.delivery_prefix(&mut tx).await?;
+        let bytes = self.outstanding(&mut tx, number, digest).await?;
+        let mut next = self.lag.staged();
+        let credit = next.confirm(&bytes, proof, now)?;
+        if next.position().number != number || next.position().checkpoint != Digest::of(proof) {
+            return Err(Fault::Chain);
+        }
+        sqlx::query("INSERT INTO source_receipts(number,proof) VALUES(?,?) RETURNING 1")
+            .bind(number)
+            .bind(proof)
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok((next, credit))
+    }
+}

@@ -193,6 +193,38 @@ async fn custody_and_ingress_commit_before_receipt() {
     assert_eq!(d.cursor().number, 2);
 }
 mod history;
+mod lag;
 mod monitor;
 mod reopen;
+mod source;
 mod timing;
+
+#[tokio::test]
+async fn skipped_custody_or_ingress_never_returns_a_receipt() {
+    for sql in [
+        "CREATE TRIGGER offline BEFORE INSERT ON custody BEGIN SELECT RAISE(IGNORE); END",
+        "CREATE TRIGGER offline BEFORE INSERT ON ingress BEGIN SELECT RAISE(IGNORE); END",
+    ] {
+        let mut l = lab(41).await;
+        sqlx::query(sql).execute(&l.db).await.unwrap();
+        let a = batch(stream(), start(), 1);
+        assert_eq!(l.channel.submit(&a).await.err(), Some(Fault::Storage));
+        assert_eq!(count(&l.db).await, 0);
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM ingress")
+                .fetch_one(&l.db)
+                .await
+                .unwrap(),
+            0
+        );
+        sqlx::query("DROP TRIGGER offline")
+            .execute(&l.db)
+            .await
+            .unwrap();
+        let p = l.channel.submit(&a).await.unwrap();
+        assert_eq!(
+            l.verifier.verify(start(), &a, &p).unwrap().cursor().number,
+            1
+        );
+    }
+}

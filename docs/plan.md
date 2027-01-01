@@ -99,10 +99,38 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   recovers signed positions, interruptions, failures and retained alarms.
 - [x] [Checkpoint time](evidence/witness.md#checkpoint-time) · Exercise
   fresh skew, replay without time credit, heartbeat due and idle expiry.
-- [ ] Check pending lag and catch-up, durable independent outage alerts
-  and worker recovery against the verified monitor position.
-- [ ] Integrate safe producers, schema negotiation and transactional
-  queue, delivery worker, lag and Red custody checks, then restore gates.
+- [x] [Pending age](evidence/witness.md#oldest-pending-age) · Pin commit
+  ticks and check lag before applying partial acknowledgements.
+- [ ] Integrate durable independent outage alerts and worker recovery
+  against the verified monitor position.
+- [x] [Source transaction](evidence/witness.md#source-transaction) · Roll
+  back the whole fixture decision on schema or queue insertion failure.
+- [x] [Ignored inserts](evidence/witness.md#ignored-evidence-writes) ·
+  Require each audit, custody, monitor, ticket and receipt row.
+- [x] [Authorization writes](../crates/broker/src/tests/authority_writes.rs)
+  require registration, task changes, approval issue and spend, budget
+  debits and idempotency before success.
+- [x] [Required control changes](evidence/witness.md#required-control-changes)
+  cover the STOP target, epoch, resume acknowledgement, restored grants
+  and executor generation replacement.
+- [x] [Rollout transitions](evidence/witness.md#rollout-transitions) ·
+  Reject skipped phase changes and synthetic admin mutations. Withhold
+  the live fence from an already recorded attempt.
+- [x] [D17 dispatch durability](evidence/witness.md#dispatch-commit-boundary)
+  commits Executing before handoff and rechecks authority under the
+  final writer lock. Exercise deferred commit failure and lost delivery.
+- [x] [Outstanding delivery](evidence/witness.md#outstanding-delivery) ·
+  Commit exact request bytes before send and replay them after reply loss.
+- [x] [Atomic receipt cursor](evidence/witness.md#atomic-receipt-cursor) ·
+  Verify prior history, request and clock before committing the next proof.
+- [x] [Source restart](evidence/witness.md#source-restart) · Replay a
+  healthy file against independent owner evidence. Keep access blocked
+  until verified catch-up in the timing model.
+- [x] [Monitored delivery attempt](evidence/witness.md#monitored-delivery-attempt)
+  compares the exact signed checkpoint and records transport failures.
+- [ ] Schedule boot, commit, polling and heartbeat delivery with bounded
+  retries. Integrate safe producers, negotiation, lag and Red custody,
+  then restore.
 
 ## Remaining v0.2 queue
 

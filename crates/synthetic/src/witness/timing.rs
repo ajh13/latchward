@@ -26,11 +26,13 @@ pub enum Credit {
     Retried,
     Duplicate,
 }
+#[derive(Clone, Copy)]
 struct Exchange {
     batch: Digest,
     first: Sample,
     retried: bool,
 }
+#[derive(Clone, Copy)]
 struct Anchor {
     signed: u64,
     upper: u64,
@@ -114,8 +116,17 @@ impl Freshness {
     }
     /// The worker calls begin before *each* send of the outstanding bytes.
     pub fn begin(&mut self, request: &[u8], now: Sample) -> Result<(), Fault> {
+        self.begin_checked(request, now, |_, _| Ok(()))
+    }
+    fn begin_checked(
+        &mut self,
+        request: &[u8],
+        now: Sample,
+        check: impl FnOnce(&Batch, bool) -> Result<(), Fault>,
+    ) -> Result<(), Fault> {
         self.observe(now, |clock| {
-            Batch::decode(request, clock.pins.stream(), clock.position)?;
+            let decoded = Batch::decode(request, clock.pins.stream(), clock.position)?;
+            check(&decoded, clock.inflight.is_some())?;
             let batch = Digest::of(request);
             match &mut clock.inflight {
                 Some(pending) if pending.batch == batch => pending.retried = true,
@@ -191,3 +202,4 @@ impl Freshness {
         Ok(credit)
     }
 }
+pub mod lag;

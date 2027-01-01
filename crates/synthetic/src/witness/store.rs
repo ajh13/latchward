@@ -69,7 +69,7 @@ impl Verifier {
         self.checked(prior, request, proof)
             .map(|(verified, _)| verified)
     }
-    fn checked(
+    pub(super) fn checked(
         &self,
         prior: Cursor,
         request: &[u8],
@@ -132,6 +132,9 @@ pub struct AppendOnly {
     clock: Box<dyn Fn() -> u32 + Send + Sync>,
 }
 impl AppendOnly {
+    pub(super) fn identity(&self) -> Result<Digest, Fault> {
+        self.pins.identity()
+    }
     /// Provision a new isolated fixture. Never initialize over an existing stream.
     pub async fn create(
         path: &Path,
@@ -158,9 +161,9 @@ impl AppendOnly {
             public: signer.public_key().as_ref().to_vec(),
             schema: reopen::schema(&mut tx).await?,
         };
-        sqlx::query("INSERT INTO provision VALUES(1,?)")
+        sqlx::query("INSERT INTO provision VALUES(1,?) RETURNING 1")
             .bind(pins.identity()?.bytes().as_slice())
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
         tx.commit().await?;
         Ok((
@@ -188,11 +191,11 @@ impl AppendOnly {
             Ok((_, None)) => ("Duplicate".to_owned(), Some(Digest::of(bytes).hex())),
             Err(e) => (format!("{e:?}"), None),
         };
-        sqlx::query("INSERT INTO ingress(at,result,batch) VALUES(?,?,?)")
+        sqlx::query("INSERT INTO ingress(at,result,batch) VALUES(?,?,?) RETURNING 1")
             .bind(now)
             .bind(code)
             .bind(batch)
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
         tx.commit().await?;
         let (proof, advance) = result?;
@@ -263,14 +266,14 @@ impl AppendOnly {
         let proof = canonical(&Receipt { body, signature }).map_err(|_| Fault::Encoding)?;
         let next = self.pins.verify(before, bytes, &proof)?;
         sqlx::query(
-            "INSERT INTO custody(number,digest,challenge,request,receipt) VALUES(?,?,?,?,?)",
+            "INSERT INTO custody(number,digest,challenge,request,receipt) VALUES(?,?,?,?,?) RETURNING 1",
         )
         .bind(number)
         .bind(request)
         .bind(batch.challenge.hex())
         .bind(bytes)
         .bind(&proof)
-        .execute(&mut *db)
+        .fetch_one(&mut *db)
         .await?;
         Ok((proof, Some(next)))
     }

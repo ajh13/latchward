@@ -227,11 +227,11 @@ impl Broker {
     ) -> Result<()> {
         let id = i.digest()?.hex();
         let digest = evidence_id(r)?;
-        sqlx::query("INSERT INTO signed_history(intent,phase,proof) VALUES(?,?,?)")
+        sqlx::query("INSERT INTO signed_history(intent,phase,proof) VALUES(?,?,?) RETURNING 1")
             .bind(&id)
             .bind(kind)
             .bind(canonical(r)?)
-            .execute(&mut *db)
+            .fetch_one(&mut *db)
             .await?;
         let changed =
             sqlx::query("UPDATE rollouts SET phase=?,receipt=? WHERE intent=? AND phase=?")

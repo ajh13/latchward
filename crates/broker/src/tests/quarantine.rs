@@ -104,3 +104,79 @@ async fn pause_can_skip_epochs_but_resume_cannot() {
     assert_eq!(r.summary().await.unwrap()["control"], "Resume requested");
     assert_eq!(l.sim.controller.executions(), 0);
 }
+
+#[tokio::test]
+async fn ignored_control_update_never_reports_success() {
+    for sql in [
+        "CREATE TRIGGER offline BEFORE UPDATE OF target_paused ON executor_control BEGIN SELECT RAISE(IGNORE); END",
+        "CREATE TRIGGER offline BEFORE UPDATE OF epoch ON control BEGIN SELECT RAISE(IGNORE); END",
+    ] {
+        let mut l = lab().await;
+        l.sim.sync_control(&l.b).await.unwrap();
+        let before = l.b.timeline().await.unwrap();
+        sqlx::query(sql).execute(&l.b.pool).await.unwrap();
+        assert!(matches!(l.b.stop().await, Err(Error::Storage)));
+        assert_eq!(before, l.b.timeline().await.unwrap());
+        let state:(u32,bool,bool,bool)=sqlx::query_as("SELECT epoch,paused,target_paused,receipt IS NOT NULL FROM control JOIN executor_control USING(id)").fetch_one(&l.b.pool).await.unwrap();
+        assert_eq!(state, (1, false, false, true));
+    }
+}
+#[tokio::test]
+async fn skipped_resume_ack_preserves_broker_pause_until_resync() {
+    let mut l = lab().await;
+    let (r, _) = review(l.b.clone(), l.plan(1));
+    l.b.stop().await.unwrap();
+    l.sim.sync_control(&l.b).await.unwrap();
+    l.b.resume().await.unwrap();
+    sqlx::query(
+        "CREATE TRIGGER offline BEFORE UPDATE OF paused ON control BEGIN SELECT RAISE(IGNORE); END",
+    )
+    .execute(&l.b.pool)
+    .await
+    .unwrap();
+    assert!(matches!(
+        l.sim.sync_control(&l.b).await,
+        Err(Error::Storage)
+    ));
+    assert_eq!(r.summary().await.unwrap()["control"], "Resume requested");
+    assert_eq!(
+        l.b.timeline().await.unwrap().last().unwrap()["kind"],
+        "epoch_handoff"
+    );
+    sqlx::query("DROP TRIGGER offline")
+        .execute(&l.b.pool)
+        .await
+        .unwrap();
+    l.sim.sync_control(&l.b).await.unwrap();
+    assert_eq!(r.summary().await.unwrap()["control"], "Running");
+    assert_eq!(
+        l.b.timeline().await.unwrap().last().unwrap()["kind"],
+        "resume_effective"
+    );
+}
+#[tokio::test]
+async fn skipped_grant_disable_cannot_claim_restore() {
+    let l = lab().await;
+    let path = l.dir.path().join("copy");
+    l.b.export(&path).await.unwrap();
+    let prior = l.b.timeline().await.unwrap();
+    sqlx::query("CREATE TRIGGER offline BEFORE UPDATE OF active ON grants WHEN OLD.id='g' BEGIN SELECT RAISE(IGNORE); END").execute(&l.b.pool).await.unwrap();
+    assert!(matches!(l.b.restore(&path).await, Err(Error::Storage)));
+    assert_eq!(l.b.timeline().await.unwrap(), prior);
+    sqlx::query("DROP TRIGGER offline")
+        .execute(&l.b.pool)
+        .await
+        .unwrap();
+    l.b.restore(&path).await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM grants WHERE active")
+            .fetch_one(&l.b.pool)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        l.b.timeline().await.unwrap().last().unwrap()["kind"],
+        "restore"
+    );
+}

@@ -354,11 +354,11 @@ impl Candidate {
         {
             return a.reject(b, tx).await;
         }
-        sqlx::query("UPDATE executor_control SET issuer=?,verifier=?,target_paused=1,acknowledged=0,receipt=NULL WHERE id=1")
-            .bind(Digest::of(&broker).hex()).bind(&verifier).execute(&mut *tx).await?;
-        sqlx::query("UPDATE control SET epoch=?,paused=1")
+        sqlx::query("UPDATE executor_control SET issuer=?,verifier=?,target_paused=1,acknowledged=0,receipt=NULL WHERE id=1 RETURNING 1")
+            .bind(Digest::of(&broker).hex()).bind(&verifier).fetch_one(&mut *tx).await?;
+        sqlx::query("UPDATE control SET epoch=?,paused=1 WHERE id=1 RETURNING 1")
             .bind(epoch)
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
         b.append(&mut tx,json!({"kind":"executor_replaced","result":"Allow","request":a.digest()?,
             "generation":a.lost.generation,"successor":a.successor,"loss":a.lost.loss,"proof":a.proof,

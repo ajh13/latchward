@@ -138,11 +138,11 @@ impl Broker {
             return Err(Error::Input);
         }
         let mut tx = self.begin().await?;
-        sqlx::query("INSERT INTO inventory VALUES(?,?,?)")
+        sqlx::query("INSERT INTO inventory VALUES(?,?,?) RETURNING 1")
             .bind(&r.name)
             .bind(hash(r)?.hex())
             .bind(enabled)
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
         self.event(&mut tx, None, "inventory", Decision::Allow)
             .await?;
@@ -160,9 +160,9 @@ impl Broker {
             return Err(Error::Input);
         }
         let mut tx = self.begin().await?;
-        sqlx::query("INSERT INTO grants(id,rev,workload,target,verb,allowed,start,end,expires,remaining,per_minute) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+        sqlx::query("INSERT INTO grants(id,rev,workload,target,verb,allowed,start,end,expires,remaining,per_minute) VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING 1")
         .bind(&g.id).bind(g.version).bind(&g.workload).bind(hash(&g.target)?.hex()).bind(hash(&g.verb)?.hex()).bind(hash(&g.automatic)?.hex())
-        .bind(g.start).bind(g.end).bind(g.expires).bind(g.budget).bind(g.per_minute).execute(&mut *tx).await?;
+        .bind(g.start).bind(g.end).bind(g.expires).bind(g.budget).bind(g.per_minute).fetch_one(&mut *tx).await?;
         self.grant_event(&mut tx, "grant", &g.id, g.version).await?;
         tx.commit().await?;
         Ok(())
@@ -375,8 +375,8 @@ impl Broker {
                 d = Decision::Conflict
             } else {
                 if let (Operation::Deploy(p), Some(key)) = (i.operation(), verifier) {
-                    sqlx::query("INSERT INTO rollouts(intent,commit_id,artifact,verifier,phase) VALUES(?,?,?,?,'Approved')")
-                    .bind(i.digest()?.hex()).bind(&p.source.commit).bind(p.desired.artifact.hex()).bind(key).execute(&mut *tx).await?;
+                    sqlx::query("INSERT INTO rollouts(intent,commit_id,artifact,verifier,phase) VALUES(?,?,?,?,'Approved') RETURNING 1")
+                    .bind(i.digest()?.hex()).bind(&p.source.commit).bind(p.desired.artifact.hex()).bind(key).fetch_one(&mut *tx).await?;
                     self.retain_deployment(&mut tx, i, p, key, fence.ok_or(Error::Storage)?)
                         .await?;
                     self.event(&mut tx, Some(i), "admitted", Decision::Allow)
@@ -384,18 +384,18 @@ impl Broker {
                     self.event(&mut tx, Some(i), "approved", Decision::Approved)
                         .await?;
                 }
-                sqlx::query("UPDATE tasks SET used=used+1 WHERE id=?")
+                sqlx::query("UPDATE tasks SET used=used+1 WHERE id=? RETURNING 1")
                     .bind(&i.task().principal.task)
-                    .execute(&mut *tx)
+                    .fetch_one(&mut *tx)
                     .await?;
                 if approved {
-                    sqlx::query("UPDATE approvals SET spent=1 WHERE intent=?")
+                    sqlx::query("UPDATE approvals SET spent=1 WHERE intent=? RETURNING 1")
                         .bind(i.digest()?.hex())
-                        .execute(&mut *tx)
+                        .fetch_one(&mut *tx)
                         .await?;
                 } else {
                     let bucket = self.now() / 60;
-                    sqlx::query("UPDATE grants SET remaining=remaining-1, uses=CASE WHEN bucket=? THEN uses+1 ELSE 1 END,bucket=? WHERE id=?").bind(bucket).bind(bucket).bind(&i.task().grant).execute(&mut *tx).await?;
+                    sqlx::query("UPDATE grants SET remaining=remaining-1, uses=CASE WHEN bucket=? THEN uses+1 ELSE 1 END,bucket=? WHERE id=? RETURNING 1").bind(bucket).bind(bucket).bind(&i.task().grant).fetch_one(&mut *tx).await?;
                 }
             }
         }
