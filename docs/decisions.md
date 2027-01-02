@@ -57,6 +57,10 @@ These are open decisions. D13 still governs the fixture-only implementation.
 - [D14 · Which revision may run?](decisions/0014-revision-authority.md)
 - [D15 · When may staging update without a prompt?](decisions/0015-staging-grant.md)
 - [D16 · What happens to the incumbent broker?](decisions/0016-broker-transition.md)
+- [D22 · New generations and content-addressed visits](decisions/0022-generation-boundaries.md)
+  proposes amendments to D20 and D21. Both implementations are blocked.
+- [D19 event v2](d19-event-v2.md) is a separate wire format proposal
+  for review before producer integration.
 
 ## Approved v0.2 designs
 
