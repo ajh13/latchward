@@ -278,3 +278,9 @@ impl AppendOnly {
         Ok((proof, Some(next)))
     }
 }
+
+impl AppendOnly {
+    pub(in crate::witness) fn retained(&self) -> Cursor {
+        self.last.cursor()
+    }
+}

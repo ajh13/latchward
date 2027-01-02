@@ -103,8 +103,14 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   fresh skew, replay without time credit, heartbeat due and idle expiry.
 - [x] [Pending age](evidence/witness.md#oldest-pending-age) · Pin commit
   ticks and check lag before applying partial acknowledgements.
-- [ ] Integrate durable independent outage alerts and worker recovery
-  against the verified monitor position.
+- [x] [Delivery evidence](evidence/witness.md#delivery-faults-and-late-replies)
+  distinguishes transient failure, integrity alarm and exact duplicates.
+- [x] [Monitor recovery](evidence/witness.md#interrupted-monitor-confirmation)
+  persists independent outage notices and repairs one missing monitor
+  confirmation under separately retained pins. Use only the combined
+  queue health for later lag checks.
+- [ ] Keep ambiguous attempts, lost pins and integrity alarms blocked.
+  Independent operational notification and dual-control recovery remain open.
 - [x] [Source transaction](evidence/witness.md#source-transaction) · Roll
   back the whole fixture decision on schema or queue insertion failure.
 - [x] [Ignored inserts](evidence/witness.md#ignored-evidence-writes) ·

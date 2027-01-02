@@ -2,7 +2,7 @@ use super::*;
 use crate::delivery::{DeliveryQueue, DeliveryWorker};
 use tokio::time::{Duration, Instant, advance};
 
-async fn publish(q: &DeliveryQueue) {
+pub(super) async fn publish(q: &DeliveryQueue) {
     q.commit(
         &[event()],
         async |db| {
@@ -136,36 +136,42 @@ async fn boot_drains_multiple_batches_then_commit_wakes_idle_worker() {
 
 #[tokio::test(start_paused = true)]
 async fn fallback_poll_detects_clock_regression_and_stops_delivery() {
-    let hold = fixed_clock().await;
+    let _clock = fixed_clock().await;
     let (_dir, mut p, db) = setup().await;
     let w = lab(41).await;
     let path = w._dir.path().join("history");
     let mut d = Delivery::new(w.channel, w.monitor.record(&path).await.unwrap());
     send(&mut d, &mut p, &db, 1, Link::Online).await.unwrap();
     let initial = d.head();
-    drop(hold); // Allow auto-advance only during the idle poll.
     let boot = Instant::now();
     let clock = w.clock.clone();
     let (q, mut worker) = DeliveryWorker::new(p, db.clone(), d, move || {
         let mut now = sample(&clock);
         if Instant::now() > boot {
+            assert_eq!(Instant::now() - boot, Duration::from_secs(5));
             now.tick = 11;
         }
         now
     });
     let mut reports = vec![];
     let failure = Incident::Source(Fault::Clock);
-    let result = worker
-        .run_until(
+    // The poll now performs a durable alert write. Advance only the
+    // idle timer, keeping Tokio paused while SQLite is running.
+    let (result, ()) = tokio::join!(biased;
+        worker.run_until(
             || Link::Online,
             |result| reports.push(result),
             tokio::time::sleep(Duration::from_secs(6)),
-        )
-        .await;
-    assert_eq!(result, Err(failure));
+        ),
+        async {
+            advance(Duration::from_secs(4)).await;
+            tokio::task::yield_now().await;
+            advance(Duration::from_secs(1)).await;
+        }
+    );
+    assert_eq!(result, Err(failure.clone()));
     assert_eq!(Instant::now() - boot, Duration::from_secs(5));
-    assert_eq!(reports, [Err(failure)]);
-    let _clock = fixed_clock().await;
+    assert_eq!(reports, [Err(failure.clone())]);
     w.clock.store(20, SeqCst);
     publish(&q).await;
     assert_eq!(

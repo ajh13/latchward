@@ -3,6 +3,7 @@ use super::*;
 use sqlx::{Connection, SqliteConnection};
 
 pub struct Evidence {
+    gaps: u32,
     last: Cursor,
     at: u32,
     matched: Option<Digest>,
@@ -11,6 +12,9 @@ pub struct Evidence {
     conflict: Option<(Digest, Digest)>,
 }
 impl Evidence {
+    pub fn gaps(&self) -> u32 {
+        self.gaps
+    }
     pub fn last_good(&self) -> Cursor {
         self.last
     }
@@ -41,13 +45,23 @@ impl Evidence {
         )
         .await?;
         let mut tx = db.begin().await?;
+        let evidence = Self::replay(&mut tx, pins, expected).await?;
+        tx.commit().await?;
+        Ok(evidence)
+    }
+    pub(super) async fn replay(
+        db: &mut SqliteConnection,
+        pins: &Verifier,
+        expected: Head,
+    ) -> Result<Self, Fault> {
         let total: i64 = sqlx::query_scalar("SELECT count(*) FROM transport")
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut *db)
             .await?;
         if total != i64::from(expected.position) {
             return Err(Fault::Chain);
         }
         let mut evidence = Self {
+            gaps: 0,
             last: Cursor::genesis(pins.stream())?,
             at: 0,
             matched: None,
@@ -64,7 +78,7 @@ impl Evidence {
             )
             .bind(position)
             .bind((4 * crate::witness::MAX_EVENT_BYTES + 1024) as i64)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut *db)
             .await?
             .ok_or(Fault::Chain)?;
             head = head.next(&bytes)?;
@@ -80,13 +94,19 @@ impl Evidence {
         if head != expected {
             return Err(Fault::Chain);
         }
-        tx.commit().await?;
         Ok(evidence)
     }
     fn apply(&mut self, pins: &Verifier, record: Record) -> Result<(), Fault> {
         if self.alarm.is_some() {
             return Err(Fault::Chain);
         }
+        let record = match record {
+            Record::Recovered { batch, receipt, .. } => {
+                self.gaps = self.gaps.checked_add(1).ok_or(Fault::Chain)?;
+                Record::Confirmed { batch, receipt }
+            }
+            other => other,
+        };
         match (self.pending, record) {
             (Pending::Idle, Record::Attempt(id)) => self.pending = Pending::Sending(id),
             (Pending::Retry(id), Record::Attempt(next)) if next == id => {

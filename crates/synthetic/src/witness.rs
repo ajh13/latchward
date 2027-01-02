@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 pub const EVENT_VERSION: u32 = 1;
 pub const MAX_EVENT_BYTES: usize = 16 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Fault {
     Storage,
     Signature,

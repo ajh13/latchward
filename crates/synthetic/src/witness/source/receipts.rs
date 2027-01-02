@@ -79,7 +79,9 @@ impl Publisher {
             incident(error);
         })?;
         self.lag = next;
-        self.pending = None;
+        if credit != Credit::Duplicate {
+            self.pending = None;
+        }
         Ok(credit)
     }
 
@@ -99,7 +101,12 @@ impl Publisher {
         if let Some((before, request)) = last {
             let reported = Digest::of(proof);
             let retained = self.position().checkpoint;
-            if reported == retained && self.pending.is_none() {
+            if reported == retained {
+                // Validate but never consume or re-time a later request.
+                if let Some(digest) = self.pending {
+                    let number = self.position().number.checked_add(1).ok_or(Fault::Chain)?;
+                    self.outstanding(&mut tx, number, digest).await?;
+                }
                 tx.commit().await?;
                 return Ok((self.lag.staged(), Credit::Duplicate));
             }
@@ -123,5 +130,38 @@ impl Publisher {
             .await?;
         tx.commit().await?;
         Ok((next, credit))
+    }
+}
+
+impl Publisher {
+    pub(in crate::witness) async fn check_delivery(&self, db: &SqlitePool) -> Result<(), Fault> {
+        let mut tx = db.begin().await?;
+        self.delivery_prefix(&mut tx).await?;
+        if reopen::schema(&mut tx).await? != self.schema || self.pending.is_some() {
+            return Err(Fault::Chain);
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(in crate::witness) async fn last_confirmation(
+        &self,
+        db: &SqlitePool,
+    ) -> Result<(Vec<u8>, Vec<u8>), Fault> {
+        if self.pending.is_some() {
+            return Err(Fault::Chain);
+        }
+        let mut tx = db.begin().await?;
+        self.verify(&mut tx, |_, _| {}).await?;
+        let (_, request) = self.receipt_prefix(&mut tx).await?.ok_or(Fault::Chain)?;
+        let proof: Vec<u8> = sqlx::query_scalar("SELECT proof FROM source_receipts WHERE number=?")
+            .bind(self.position().number)
+            .fetch_one(&mut *tx)
+            .await?;
+        if Digest::of(&proof) != self.position().checkpoint {
+            return Err(Fault::Chain);
+        }
+        tx.commit().await?;
+        Ok((request, proof))
     }
 }
