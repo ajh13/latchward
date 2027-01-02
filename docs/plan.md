@@ -75,10 +75,14 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] Approve the designs for [first catalog authority](decisions/0020-first-catalog.md)
   and [typed predicates](decisions/0021-typed-predicates.md). The broker
   must instantiate exact visits under independent predecessor authority.
-- [ ] Implement bounded predicate validation, containment and exact visits.
-  Keep publication disabled pending [migration prerequisites](#publication-and-migration-blockers).
-- [ ] Reviewed catalog publication, scoped grants, pinned policy, review and
-  atomic permits. Recheck the full binding at admission and dispatch.
+- [ ] **D21 implementation blocked on [D22](decisions/0022-generation-boundaries.md).**
+  Review content-addressed matching before predicate validation, containment
+  and exact visits. Keep publication disabled pending
+  [migration prerequisites](#publication-and-migration-blockers).
+- [ ] **D20 implementation blocked on D22.** Review the new-generation
+  boundary and held-slot exclusions before catalog publication, scoped
+  grants, pinned policy, review and atomic permits. Recheck the full binding
+  at admission and dispatch.
 - [ ] Schema 2 cutover, executor enforcement and witnessed recovery.
 
 ## D19 follow-up
@@ -133,8 +137,9 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 - [x] [Scheduled delivery](evidence/witness.md#scheduled-delivery) · Start
   at boot, wake after commit, poll, drain the queue and retry with a
   bounded delay. Keep idle checkpoints fresh in the synthetic fixture.
-- [ ] Integrate safe producers and negotiate the event version before
-  activating writers. Cover every security event, including denials.
+- [ ] Review [D19 event v2](d19-event-v2.md) before any producer integration.
+  Test readers and negotiate the version before activating writers. Cover
+  every security event, including denials.
 - [ ] Enforce lag at admission, dispatch and release. Require synchronous
   Red custody and recheck authority after each wait.
 - [ ] Verify dual-control quarantine exit, gap commitments and restore
@@ -143,8 +148,10 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
 ## Publication and migration blockers
 
 These are open requirements for [D20](decisions/0020-first-catalog.md)
-and [D21](decisions/0021-typed-predicates.md). Design approval grants
-no runtime authority. The following work needs review before implementation.
+and [D21](decisions/0021-typed-predicates.md). Both implementations are
+blocked on [D22](decisions/0022-generation-boundaries.md) review and
+acceptance. D22 would leave schema-1 stores read-only. Policy rotation
+on an existing store remains a separate problem.
 
 - [ ] **Rotate policy on an existing store.** [Broker startup](../crates/broker/src/lib.rs)
   pins the policy fingerprint and rejects a mismatch. There is no rotation
@@ -154,7 +161,7 @@ no runtime authority. The following work needs review before implementation.
 - [ ] **Carry recovery evidence in custody.** The current [D19 event](../crates/synthetic/src/witness.rs)
   lacks explicit slot, fence, ticket digest, recovery pin and policy bundle
   digest. A policy version and generic evidence digest cannot reconstruct
-  those bindings. Version the event and deploy compatible validators,
+  those bindings. Review [event v2](d19-event-v2.md) and deploy compatible validators,
   witness readers and monitor first. Require synchronous Red custody
   before cutover. Preserve the original immutable stream.
 - [ ] **Account for permanently Stale slots.** The [repeat decision](../crates/broker/src/deployment.rs)
@@ -194,7 +201,8 @@ fence, ticket, pin or outcome. Any mismatch leaves the slot blocked.
 ## Remaining v0.2 queue
 
 1. [D18](decisions/0018-effect-closure.md) synthetic effect closure,
-   permits and schema migration. Coordinate the rollback floor with D19.
+   permits and schema transition. D20 and D21 remain blocked on D22.
+   Coordinate the rollback floor with D19.
 2. [D19](decisions/0019-audit-custody.md) synthetic custody and recovery.
    Finish the [D17 restore requirements](decisions/0017-stop-reconciliation.md)
    for witnessed high-water marks, dual control and missing reservations.
