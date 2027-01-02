@@ -63,3 +63,5 @@ These are open decisions. D13 still governs the fixture-only implementation.
 - [D17 · Reclaiming a reservation after STOP](decisions/0017-stop-reconciliation.md)
 - [D18 · Authorize downstream effects and sensitive resources](decisions/0018-effect-closure.md)
 - [D19 · Independent custody of audit evidence](decisions/0019-audit-custody.md)
+- [D20 · Who authorizes the first schema-2 catalog?](decisions/0020-first-catalog.md)
+- [D21 · Match typed predicates and authorize exact visits](decisions/0021-typed-predicates.md)
