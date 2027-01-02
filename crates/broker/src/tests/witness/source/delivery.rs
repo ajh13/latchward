@@ -177,3 +177,50 @@ async fn delivery_refuses_credit_if_either_local_commit_fails() {
         }
     }
 }
+
+#[tokio::test]
+async fn transient_witness_storage_failure_retries() {
+    let (_dir, mut p, db) = setup().await;
+    let w = lab(41).await;
+    let path = w._dir.path().join("history");
+    let mut d = Delivery::new(w.channel, w.monitor.record(&path).await.unwrap());
+    decide(&db, &mut p, &[event()], 1).await.unwrap();
+    sqlx::query(
+        "CREATE TRIGGER full BEFORE INSERT ON custody BEGIN SELECT RAISE(ABORT,'full'); END",
+    )
+    .execute(&w.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        send(&mut d, &mut p, &db, 1, Link::Online).await,
+        Err(Incident::Witness(Fault::Storage))
+    );
+    assert_eq!(count(&w.db).await, 0);
+    assert!(p.position() == start());
+    let first: Vec<u8> = sqlx::query_scalar("SELECT request FROM source_outbox")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let evidence = Evidence::read(&path, &w.verifier, d.head(), |_| {})
+        .await
+        .unwrap();
+    assert_eq!(evidence.pending(), Pending::Retry(Digest::of(&first)));
+    sqlx::query("DROP TRIGGER full")
+        .execute(&w.db)
+        .await
+        .unwrap();
+    decide(&db, &mut p, &[event()], 12).await.unwrap();
+    assert_eq!(
+        send(&mut d, &mut p, &db, 2, Link::Online).await,
+        Ok(Credit::Retried)
+    );
+    let delivered: Vec<u8> = sqlx::query_scalar("SELECT request FROM custody")
+        .fetch_one(&w.db)
+        .await
+        .unwrap();
+    assert_eq!(delivered, first);
+    assert_eq!(count(&w.db).await, 1);
+    assert_eq!(p.position().tip.sequence, 1);
+}
+
+mod schedule;

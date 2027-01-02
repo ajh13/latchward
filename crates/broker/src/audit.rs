@@ -253,37 +253,66 @@ impl Broker {
         .bind(receipt.ok_or(Error::Audit)?.hex())
         .fetch_one(&mut *tx)
         .await?;
-        if !settled {
-            let version: Option<u32> = sqlx::query_scalar(
-                "SELECT json_extract(event,'$.version') FROM audit
-                WHERE json_extract(event,'$.intent')=? AND json_extract(event,'$.kind')='approved'",
-            )
-            .bind(id.hex())
-            .fetch_optional(&mut *tx)
-            .await?;
-            let epoch: u32 = sqlx::query_scalar("SELECT epoch FROM control")
-                .fetch_one(&mut *tx)
-                .await?;
-            self.append(
-                &mut tx,
-                json!({"kind":"history_conflict","intent":id,"result":"Denied",
-                "epoch":epoch,"version":version,"policy":self.policy.revision,"at":self.now()}),
-            )
-            .await?;
-            tx.commit().await?;
-            return Err(Error::Refused(Decision::Denied));
+        if !settled || !Self::seal_matches(&mut tx, id, outcome, receipt).await? {
+            return self.history_conflict(tx, id).await;
         }
         tx.commit().await?;
         Ok(Some(phase))
     }
 
-    /// Private operator lookup after a lost broker reply. Never infer from
-    /// the current slot owner or contact a possibly replaced controller.
+    pub(super) async fn seal_matches(
+        db: &mut Db,
+        id: Digest,
+        outcome: Terminal,
+        receipt: Option<Digest>,
+    ) -> Result<bool> {
+        if outcome != Terminal::NeverStarted {
+            return Ok(true);
+        }
+        let proof: Option<Vec<u8>> = sqlx::query_scalar("SELECT proof FROM seals WHERE intent=?")
+            .bind(id.hex())
+            .fetch_optional(db)
+            .await?;
+        // hash(&proof) at seal commit hashes the exact canonical bytes.
+        Ok(proof.is_some_and(|bytes| Some(Digest::of(&bytes)) == receipt))
+    }
+
+    async fn history_conflict<T>(
+        &self,
+        mut tx: Transaction<'static, Sqlite>,
+        id: Digest,
+    ) -> Result<T> {
+        let version: Option<u32> = sqlx::query_scalar(
+            "SELECT json_extract(event,'$.version') FROM audit
+                WHERE json_extract(event,'$.intent')=? AND json_extract(event,'$.kind')='approved'",
+        )
+        .bind(id.hex())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let epoch: u32 = sqlx::query_scalar("SELECT epoch FROM control")
+            .fetch_one(&mut *tx)
+            .await?;
+        self.append(
+            &mut tx,
+            json!({"kind":"history_conflict","intent":id,"result":"Denied",
+                "epoch":epoch,"version":version,"policy":self.policy.revision,"at":self.now()}),
+        )
+        .await?;
+        tx.commit().await?;
+        Err(Error::Refused(Decision::Denied))
+    }
+
+    /// Operator lookup after a lost broker reply. Never contact the executor.
     pub async fn terminal(&self, id: Digest) -> Result<Option<Terminal>> {
-        let mut db = self.pool.acquire().await?;
-        Ok(Self::terminal_at(&mut db, id)
-            .await?
-            .map(|(phase, _)| phase))
+        let mut tx = self.begin().await?;
+        let result = Self::terminal_at(&mut tx, id).await?;
+        if let Some((phase, digest)) = result
+            && !Self::seal_matches(&mut tx, id, phase, digest).await?
+        {
+            return self.history_conflict(tx, id).await;
+        }
+        tx.commit().await?;
+        Ok(result.map(|(phase, _)| phase))
     }
 
     pub(super) async fn terminal_at(

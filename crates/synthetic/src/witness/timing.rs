@@ -8,6 +8,8 @@ use super::{
 };
 use latchward_core::Digest;
 
+pub(crate) const HEARTBEAT_SECONDS: u64 = 900;
+
 #[derive(Clone, Copy)]
 pub struct Sample {
     pub wall: u32,
@@ -109,7 +111,7 @@ impl Freshness {
                 .ok_or(Fault::Clock)?;
             Ok(match age {
                 3600.. => Age::Stale,
-                900.. => Age::HeartbeatDue(age),
+                HEARTBEAT_SECONDS.. => Age::HeartbeatDue(age),
                 _ => Age::Current(age),
             })
         })

@@ -226,7 +226,9 @@ durable queue recovery and audited broker enforcement are still open.
 ## Source transaction
 
 A broker decision must never outlive a failed audit write. On a fresh
-synthetic source, consume the caller's SQLite writer transaction.
+synthetic source, the publisher opens its own top-level `BEGIN IMMEDIATE`
+and runs the trusted fixture decision write inside it. The callback is
+internal decision DML only. It must never issue transaction control.
 Validate every event under the fixture reader version, append each
 canonical event with its chain position and commit only after the
 whole group succeeds. Roll back the decision and every earlier row on
@@ -384,7 +386,8 @@ exercise the [commit path](../../crates/synthetic/src/witness/source/receipts.rs
   after ignored inserts and deferred constraint errors. A retry confirms
   custody without supplying a fresh time anchor.
 - `forged_or_stale_receipt_cannot_advance` latches an integrity fault
-  for signature tampering, a previous receipt or excessive skew.
+  for signature tampering, a previous receipt offered for a different
+  outstanding request or excessive skew.
 - `signed_successor_cannot_bridge_missing_local_confirmation` rejects
   a valid reply after the local prefix loses a signed checkpoint.
 
@@ -457,3 +460,60 @@ Cancellation leaves the coordinator blocked. A source cursor or local
 backlog status alone cannot establish monitored custody. This synchronous
 fixture does not schedule delivery, persist independent notifications,
 repair interrupted monitor history or authorize application access.
+
+## Transaction and replay boundaries
+
+A released savepoint can still roll back. Only a top-level source commit
+may advance the independent head. Check duplicate confirmations against
+the matched request without refreshing the clock. Keep both commitments
+on signed disagreement. Retry a transient witness write failure with
+the original bytes and retain integrity faults.
+
+[Source tests](../../crates/broker/src/tests/witness/source.rs) exercise
+savepoint rollback. [Receipt tests](../../crates/broker/src/tests/witness/source/receipts.rs)
+cover late duplicate delivery with no open request and signed disagreement
+for the last match. The [monitor](../../crates/broker/src/tests/witness/monitor.rs)
+uses the original predecessor to verify a second signature. The source
+incident and monitor alarm carry the incoming and retained proof digests.
+The [delivery test](../../crates/broker/src/tests/witness/source/delivery.rs)
+injects witness storage failure before commit, extends the queue and
+checks that retransmission still sends the original bytes. Retrying
+delivery conveys no release authority.
+
+## Scheduled delivery
+
+A new commit during an outage must wake a healthy idle worker without
+shortening an outstanding retry delay. In particular, a lost heartbeat
+reply leaves the original challenge pending even after an event commits.
+Replay that request first. Verify the monitor match, drain later commits
+in order and obtain fresh time evidence. Never schedule another send after
+an integrity fault. Keep retries separate from authorization and release.
+
+Even after a new signature, the conservative age estimate can remain
+overdue if both wall clocks stall together. Avoid a tight loop of signed
+heartbeats. Space idle probes by the fallback interval in that case.
+A new event must still wake the worker immediately.
+
+The fixture owner runs [one worker](../../crates/broker/src/delivery.rs)
+with a trusted clock and a pinned delivery handle. The queue wakes it
+only after the publisher commits. A five-second poll covers a missed
+wake. A signed checkpoint ages on the existing conservative clock.
+At 900 seconds the worker requests a heartbeat if no rows are due.
+Only transient source or witness storage failures and transport loss
+permit retries. A retry can confirm custody without refreshing the clock.
+
+[Paused-clock tests](../../crates/broker/src/tests/witness/source/delivery/schedule.rs)
+exercise a 129-event boot backlog, a new commit, idle time at 899 and
+900 seconds, and a lost heartbeat followed by seven new commits. The
+retry delays are 1, 2, 4, 8, 16, 30 and 30 seconds. The monitor confirms
+one original heartbeat and the later batch. A clock regression during
+an idle poll stops further sends and leaves new events queued. Stopping
+and running the same worker retains its deadline and fault state.
+
+The synthetic publisher mutex spans one local exchange. No source
+SQLite writer is held during witness access. Do not put a remote wait
+or local STOP behind this mutex. The worker assumes continuous owner
+state and reports attempts to a local callback. Durable independent
+alerts, monitor recovery after process loss, version negotiation,
+production of events from broker decisions and custody enforcement
+remain open. No release gate changes.

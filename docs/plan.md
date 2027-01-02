@@ -72,9 +72,11 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   stay disabled in scoped diagnostics even with permissive Cedar rules.
 - [x] [Scoped Cedar diagnostics](evidence/effect-closure.md#scoped-policy-diagnostics)
   check every input with audited results, separate from the legacy bundle.
-- [ ] Decide [first catalog authority](decisions/0020-first-catalog.md).
-  The proposed initial trust pins require review and a merged decision
-  before implementation. Neither the candidate nor schema 1 can authorize it.
+- [x] Approve the designs for [first catalog authority](decisions/0020-first-catalog.md)
+  and [typed predicates](decisions/0021-typed-predicates.md). The broker
+  must instantiate exact visits under independent predecessor authority.
+- [ ] Implement bounded predicate validation, containment and exact visits.
+  Keep publication disabled pending [migration prerequisites](#publication-and-migration-blockers).
 - [ ] Reviewed catalog publication, scoped grants, pinned policy, review and
   atomic permits. Recheck the full binding at admission and dispatch.
 - [ ] Schema 2 cutover, executor enforcement and witnessed recovery.
@@ -128,15 +130,21 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   until verified catch-up in the timing model.
 - [x] [Monitored delivery attempt](evidence/witness.md#monitored-delivery-attempt)
   compares the exact signed checkpoint and records transport failures.
-- [ ] Schedule boot, commit, polling and heartbeat delivery with bounded
-  retries. Integrate safe producers, negotiation, lag and Red custody,
-  then restore.
+- [x] [Scheduled delivery](evidence/witness.md#scheduled-delivery) · Start
+  at boot, wake after commit, poll, drain the queue and retry with a
+  bounded delay. Keep idle checkpoints fresh in the synthetic fixture.
+- [ ] Integrate safe producers and negotiate the event version before
+  activating writers. Cover every security event, including denials.
+- [ ] Enforce lag at admission, dispatch and release. Require synchronous
+  Red custody and recheck authority after each wait.
+- [ ] Verify dual-control quarantine exit, gap commitments and restore
+  against independently retained floors.
 
 ## Publication and migration blockers
 
 These are open requirements for [D20](decisions/0020-first-catalog.md)
-and [D21](decisions/0021-typed-predicates.md). Neither proposal grants
-authority. The following work needs review before implementation.
+and [D21](decisions/0021-typed-predicates.md). Design approval grants
+no runtime authority. The following work needs review before implementation.
 
 - [ ] **Rotate policy on an existing store.** [Broker startup](../crates/broker/src/lib.rs)
   pins the policy fingerprint and rejects a mismatch. There is no rotation
@@ -157,6 +165,9 @@ authority. The following work needs review before implementation.
   the ambiguity. Never infer success or a free slot from absence.
 
 ### Proposed Red retirement for terminal legacy history only
+
+**Separate operator decision pending.** Keep affected slots blocked.
+D20 and D21 approval does not authorize retirement or nonce derivation.
 
 Freeze the exact slot at effective STOP. Require continuous independently
 verified history, executor identity and fence evidence, plus a signed

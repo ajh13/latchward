@@ -793,3 +793,16 @@ mod rollout;
 mod rollout_authority;
 mod scoped_policy;
 mod witness;
+
+// SQLite runs outside the runtime. Prevent Tokio from auto-advancing
+// through a timeout while that thread is completing an operation.
+async fn fixed_clock() -> tokio::sync::oneshot::Sender<()> {
+    let (hold, release) = tokio::sync::oneshot::channel();
+    let (ready, started) = tokio::sync::oneshot::channel();
+    tokio::task::spawn_blocking(move || {
+        let _ = ready.send(());
+        let _ = release.blocking_recv();
+    });
+    started.await.unwrap();
+    hold
+}

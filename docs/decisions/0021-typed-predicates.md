@@ -1,8 +1,8 @@
 # D21 · Match typed predicates and authorize exact visits
 
-Proposed · Operator decision required · Synthetic only · Supersedes nothing
+Approved · Implementation pending · Synthetic only · Supersedes nothing
 
-## Decision requested
+## Decision
 
 May catalog rules and grants describe bounded sets of typed inputs, with
 the broker responsible for instantiating each request into exact visits?

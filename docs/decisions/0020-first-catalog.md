@@ -1,8 +1,8 @@
 # D20 · Who authorizes the first schema-2 catalog?
 
-Proposed · Operator decision required · Synthetic only · Supersedes nothing
+Approved · Implementation pending · Synthetic only · Supersedes nothing
 
-## Decision requested
+## Decision
 
 May the fixture start from an independently pinned, read-only catalog
 and Cedar bundle that describe **only** the first administrative requests?
