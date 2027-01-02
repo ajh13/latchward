@@ -125,9 +125,15 @@ Use the [v0.1 release checklist](v0.1-gates.md) for current work. The historical
   until verified catch-up in the timing model.
 - [x] [Monitored delivery attempt](evidence/witness.md#monitored-delivery-attempt)
   compares the exact signed checkpoint and records transport failures.
-- [ ] Schedule boot, commit, polling and heartbeat delivery with bounded
-  retries. Integrate safe producers, negotiation, lag and Red custody,
-  then restore.
+- [x] [Scheduled delivery](evidence/witness.md#scheduled-delivery) · Start
+  at boot, wake after commit, poll, drain the queue and retry with a
+  bounded delay. Keep idle checkpoints fresh in the synthetic fixture.
+- [ ] Integrate safe producers and negotiate the event version before
+  activating writers. Cover every security event, including denials.
+- [ ] Enforce lag at admission, dispatch and release. Require synchronous
+  Red custody and recheck authority after each wait.
+- [ ] Verify dual-control quarantine exit, gap commitments and restore
+  against independently retained floors.
 
 ## Remaining v0.2 queue
 

@@ -22,10 +22,20 @@ pub enum Link {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Incident {
     Unavailable,
+    Challenge,
     Interrupted,
     Source(Fault),
     Witness(Fault),
     Monitor(Alert),
+}
+
+impl Incident {
+    pub fn retryable(self) -> bool {
+        matches!(
+            self,
+            Self::Unavailable | Self::Source(Fault::Storage) | Self::Witness(Fault::Storage)
+        )
+    }
 }
 
 pub struct Delivery {
@@ -59,17 +69,8 @@ impl Delivery {
         // If the future is cancelled, require evidence review before reuse.
         self.blocked = Some(Incident::Interrupted);
         let result = self.exchange(source, db, challenge, link, clock).await;
-        self.blocked = match result {
-            // The outbox and cursor are revalidated on every attempt.
-            // Retrying delivery grants no protected access during an outage.
-            Ok(_)
-            | Err(
-                Incident::Unavailable
-                | Incident::Source(Fault::Storage)
-                | Incident::Witness(Fault::Storage),
-            ) => None,
-            Err(reason) => Some(reason),
-        };
+        // The outbox and cursor are revalidated on every retry.
+        self.blocked = result.as_ref().err().copied().filter(|e| !e.retryable());
         result.inspect_err(incident)
     }
 
