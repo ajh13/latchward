@@ -29,10 +29,13 @@ impl Publisher {
     // original canonical requests. No progress is inferred from storage.
     pub(super) async fn delivery_prefix(&self, db: &mut SqliteConnection) -> Result<(), Fault> {
         self.verify(db, |_, _| {}).await?;
-        self.receipt_prefix(db).await
+        self.receipt_prefix(db).await.map(|_| ())
     }
 
-    pub(super) async fn receipt_prefix(&self, db: &mut SqliteConnection) -> Result<(), Fault> {
+    pub(super) async fn receipt_prefix(
+        &self,
+        db: &mut SqliteConnection,
+    ) -> Result<Option<(Cursor, Vec<u8>)>, Fault> {
         let (requests, proofs): (i64, i64) = sqlx::query_as(
             "SELECT (SELECT count(*) FROM source_outbox),count(*) FROM source_receipts",
         )
@@ -43,6 +46,7 @@ impl Publisher {
         {
             return Err(Fault::Chain);
         }
+        let mut last = None;
         let mut prior = Cursor::genesis(self.stream)?;
         for number in 1..=self.position().number {
             let (request, proof, digest, challenge): (Vec<u8>, Vec<u8>, String, String) = sqlx::query_as(
@@ -54,12 +58,13 @@ impl Publisher {
             if digest != Digest::of(&request).hex() || challenge != manifest.challenge.hex() {
                 return Err(Fault::Chain);
             }
+            last = Some((prior, request));
             prior = verified.cursor();
         }
         if prior != self.position() {
             return Err(Fault::Chain);
         }
-        Ok(())
+        Ok(last)
     }
 
     pub async fn acknowledge(
@@ -85,10 +90,26 @@ impl Publisher {
         now: Sample,
     ) -> Result<(Lag, Credit), Fault> {
         self.ready(now)?;
+        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+        self.verify(&mut tx, |_, _| {}).await?;
+        let last = self.receipt_prefix(&mut tx).await?;
+        if proof.len() > MAX_EVENT_BYTES {
+            return Err(Fault::Size);
+        }
+        if let Some((before, request)) = last {
+            let reported = Digest::of(proof);
+            let retained = self.position().checkpoint;
+            if reported == retained && self.pending.is_none() {
+                tx.commit().await?;
+                return Ok((self.lag.staged(), Credit::Duplicate));
+            }
+            if reported != retained && self.lag.pins().verify(before, &request, proof).is_ok() {
+                return Err(Fault::Conflict { reported, retained });
+            }
+        }
+        // A reply offered for a newer outstanding request must match it.
         let digest = self.pending.ok_or(Fault::Replay)?;
         let number = self.position().number.checked_add(1).ok_or(Fault::Chain)?;
-        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-        self.delivery_prefix(&mut tx).await?;
         let bytes = self.outstanding(&mut tx, number, digest).await?;
         let mut next = self.lag.staged();
         let credit = next.confirm(&bytes, proof, now)?;

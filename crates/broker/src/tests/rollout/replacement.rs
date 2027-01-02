@@ -449,3 +449,29 @@ async fn skipped_replacement_update_retains_loss_and_spends_review() {
         assert!(!log.iter().any(|event| event["kind"] == "executor_replaced"));
     }
 }
+
+#[tokio::test]
+async fn replacement_rejects_baseline_behind_last_terminal() {
+    for healthy in [true, false] {
+        let mut l = lab().await;
+        let (i, _) = l.start().await;
+        l.clock.store(16, SeqCst);
+        l.sim.health(&l.b, &i, healthy, old()).await.unwrap();
+        revoke(&l).await;
+        let mut wrong = snapshot();
+        if !healthy {
+            wrong.current = wrong.candidate.clone();
+        }
+        let head = l.sim.controller.checkpoint().unwrap();
+        let result = Candidate::propose(&l.b, wrong).await;
+        assert!(matches!(result, Err(Error::Refused(Decision::Denied))));
+        let log = l.b.timeline().await.unwrap();
+        assert_eq!(log.last().unwrap()["kind"], "replacement_rejected");
+        assert_eq!(log.last().unwrap()["result"], "Denied");
+        assert_eq!(l.sim.controller.checkpoint().unwrap(), head);
+        assert!(!log.iter().any(|e| e["kind"] == "executor_replaced"));
+        Candidate::propose(&l.b, l.sim.controller.snapshot.clone())
+            .await
+            .unwrap();
+    }
+}

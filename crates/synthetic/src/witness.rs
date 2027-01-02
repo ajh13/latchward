@@ -18,6 +18,7 @@ pub enum Fault {
     Signature,
     Clock,
     Replay,
+    Conflict { reported: Digest, retained: Digest },
     Chain,
     Scope,
     Size,

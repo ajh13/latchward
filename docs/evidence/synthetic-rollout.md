@@ -20,3 +20,22 @@ Assume the worker is now compromised. The operator revokes the grant without wai
 **Conclusion.** The fixture shows one authorized effect and a blocked second attempt. It cannot identify who controlled the worker or prove the integrity of a compromised host. The copy contains a receipt hash. A separate receipt is needed to check the signature independently. A missing receipt or inconsistent observation leaves an uncertain outcome. Preserve evidence, pause new admissions and reconcile before considering another request. Never replay an uncertain write.
 
 The separate [gate 5 exercise](incident.md) covers disclosure through the GitHub fixture.
+
+## Evidence consistency under loss
+
+A replacement baseline must agree with the latest established revision
+of the slot. Show unresolved history during review and keep its slot held.
+A separately signed observation must agree with any verified start before
+an Unknown may close. Check retained seal bytes against the audited digest
+even if the broker projection still says NeverStarted.
+
+The [replacement tests](../../crates/broker/src/tests/rollout/replacement.rs)
+check both commit and rollback. Review binds the full revision hash
+and history under `attest-revocation-v2`. Obtain fresh review when the
+history changes. The [closure tests](../../crates/broker/src/tests/rollout/closure.rs)
+interpose an attested outcome between review and install and compare
+independently signed observations against the audit-pinned start.
+[Seal tests](../../crates/broker/src/tests/rollout/immutable.rs) check
+SQLite statement rejection, including row ID replacement, and audited
+readback denial after simulated corruption. The storage guards return
+SQLite errors. The broker records `history_conflict` on a proof mismatch.

@@ -139,3 +139,24 @@ async fn new_confirmation_cannot_cover_a_missing_previous_checkpoint() {
     );
     quarantined(&l, last, Alert::MissingWitness);
 }
+
+#[tokio::test]
+async fn equivocation_after_match_retains_both_digests() {
+    let mut l = lab(41).await;
+    let mut other = lab(41).await;
+    let request = batch(stream(), start(), 1);
+    let proof = confirmed(&mut l, &request).await;
+    let cursor = l.monitor.last_good();
+    other.clock.store(13, SeqCst);
+    let fork = other.channel.submit(&request).await.unwrap();
+    assert_eq!(
+        l.monitor.compare(&request, Some(&fork)).await,
+        Err(Alert::Conflict)
+    );
+    quarantined(&l, cursor, Alert::Conflict);
+    assert_eq!(
+        l.monitor.conflict(),
+        Some((Digest::of(&fork), Digest::of(&proof)))
+    );
+    assert_eq!(count(&l.db).await, 1);
+}

@@ -91,3 +91,9 @@ BEGIN SELECT RAISE(ABORT,'duplicate'); END;
 CREATE TRIGGER IF NOT EXISTS proof_unique BEFORE INSERT ON signed_history
 WHEN EXISTS(SELECT 1 FROM signed_history WHERE (intent=NEW.intent AND phase=NEW.phase) OR rowid=NEW.rowid)
 BEGIN SELECT RAISE(ABORT,'duplicate'); END;
+
+CREATE TRIGGER IF NOT EXISTS seal_immutable BEFORE UPDATE ON seals BEGIN SELECT RAISE(ABORT,'immutable seal'); END;
+CREATE TRIGGER IF NOT EXISTS seal_permanent BEFORE DELETE ON seals BEGIN SELECT RAISE(ABORT,'permanent seal'); END;
+CREATE TRIGGER IF NOT EXISTS seal_unique BEFORE INSERT ON seals
+WHEN EXISTS(SELECT 1 FROM seals WHERE intent=NEW.intent OR rowid=NEW.rowid)
+BEGIN SELECT RAISE(ABORT,'duplicate seal'); END;

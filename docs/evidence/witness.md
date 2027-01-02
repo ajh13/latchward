@@ -226,7 +226,9 @@ durable queue recovery and audited broker enforcement are still open.
 ## Source transaction
 
 A broker decision must never outlive a failed audit write. On a fresh
-synthetic source, consume the caller's SQLite writer transaction.
+synthetic source, the publisher opens its own top-level `BEGIN IMMEDIATE`
+and runs the trusted fixture decision write inside it. The callback is
+internal decision DML only. It must never issue transaction control.
 Validate every event under the fixture reader version, append each
 canonical event with its chain position and commit only after the
 whole group succeeds. Roll back the decision and every earlier row on
@@ -384,7 +386,8 @@ exercise the [commit path](../../crates/synthetic/src/witness/source/receipts.rs
   after ignored inserts and deferred constraint errors. A retry confirms
   custody without supplying a fresh time anchor.
 - `forged_or_stale_receipt_cannot_advance` latches an integrity fault
-  for signature tampering, a previous receipt or excessive skew.
+  for signature tampering, a previous receipt offered for a different
+  outstanding request or excessive skew.
 - `signed_successor_cannot_bridge_missing_local_confirmation` rejects
   a valid reply after the local prefix loses a signed checkpoint.
 
@@ -457,3 +460,22 @@ Cancellation leaves the coordinator blocked. A source cursor or local
 backlog status alone cannot establish monitored custody. This synchronous
 fixture does not schedule delivery, persist independent notifications,
 repair interrupted monitor history or authorize application access.
+
+## Transaction and replay boundaries
+
+A released savepoint can still roll back. Only a top-level source commit
+may advance the independent head. Check duplicate confirmations against
+the matched request without refreshing the clock. Keep both commitments
+on signed disagreement. Retry a transient witness write failure with
+the original bytes and retain integrity faults.
+
+[Source tests](../../crates/broker/src/tests/witness/source.rs) exercise
+savepoint rollback. [Receipt tests](../../crates/broker/src/tests/witness/source/receipts.rs)
+cover late duplicate delivery with no open request and signed disagreement
+for the last match. The [monitor](../../crates/broker/src/tests/witness/monitor.rs)
+uses the original predecessor to verify a second signature. The source
+incident and monitor alarm carry the incoming and retained proof digests.
+The [delivery test](../../crates/broker/src/tests/witness/source/delivery.rs)
+injects witness storage failure before commit, extends the queue and
+checks that retransmission still sends the original bytes. Retrying
+delivery conveys no release authority.

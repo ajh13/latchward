@@ -37,6 +37,33 @@ impl ClosureRequest {
     }
 }
 
+// The immutable audit pins the start accepted by Broker::accept. A second
+// valid service signature cannot replace any of those observed facts.
+fn matches_start(
+    seen: &latchward_synthetic::Observation,
+    pin: Option<&str>,
+    proof: Option<&[u8]>,
+) -> Result<bool> {
+    let (Some(pin), Some(proof)) = (pin, proof) else {
+        return Ok(pin.is_none() && proof.is_none());
+    };
+    let Ok(start) = serde_json::from_slice::<Signed<Receipt>>(proof) else {
+        return Ok(false);
+    };
+    let b = &start.body;
+    Ok(canonical(&start)? == proof
+        && hash(&(b, &start.signature))?.hex() == pin
+        && b.phase == Phase::Verifying
+        && b.intent == seen.intent
+        && b.at == seen.at
+        && b.fence == seen.fence
+        && b.observed == seen.observed
+        && b.revision == seen.revision
+        && b.ledger == seen.ledger
+        && b.previous_ledger == seen.previous_ledger
+        && b.health_checks == seen.health_checks)
+}
+
 fn matches_plan(
     i: &Intent,
     pair: &Observations,
@@ -131,6 +158,7 @@ impl Broker {
                     json_extract(v.event,'$.issuer') AS issuer,
                     json_extract(v.event,'$.recovery') AS pin,
                     json_extract(v.event,'$.at') AS reserved,v.seq,
+                    (SELECT proof FROM signed_history WHERE intent=a.intent AND phase='verifying') AS start_proof,
                     (SELECT json_extract(e.event,'$.receipt') FROM audit e
                       WHERE json_extract(e.event,'$.intent')=a.intent AND
                       json_extract(e.event,'$.kind')='verifying') AS verified
@@ -191,7 +219,9 @@ impl Broker {
             return Ok(None);
         };
         let fence = row.try_get("fence")?;
-        if !matches_plan(&i, &pair, fence, row.try_get("reserved")?, self.now())? {
+        if !matches_plan(&i, &pair, fence, row.try_get("reserved")?, self.now())?
+            || !matches_start(&pair.start, receipt.as_deref(), row.try_get("start_proof")?)?
+        {
             return Ok(None);
         }
         Ok(Some(Findings {

@@ -144,6 +144,74 @@ impl Broker {
 
 use latchward_synthetic::Snapshot;
 
+// Recover the most recent established revision independently of a proposed
+// snapshot. A seal has no revision effect. An unresolved reservation stays
+// visible and held even if a replacement is installed.
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize)]
+struct BaselineHistory {
+    terminal: Option<(Digest, Digest)>,
+    unknown: Option<(Digest, i64)>,
+}
+
+impl BaselineHistory {
+    async fn read(
+        db: &mut Db,
+        service: &Inventory,
+        environment: &Inventory,
+    ) -> Result<Option<Self>> {
+        let slot = hash(&(&service.provider_id, &environment.provider_id))?.hex();
+        let rows = sqlx::query(
+            "SELECT c.body,a.slot,a.fence,a.active,r.commit_id,r.artifact,r.verifier,
+                    json_extract(v.event,'$.intent') AS id,
+                    json_extract(v.event,'$.issuer') AS issuer,
+                    json_extract(v.event,'$.recovery') AS pin
+             FROM audit v LEFT JOIN admissions a ON a.intent=json_extract(v.event,'$.intent')
+             LEFT JOIN recovery c ON c.intent=a.intent LEFT JOIN rollouts r ON r.intent=a.intent
+             WHERE json_extract(v.event,'$.kind')='approved'
+               AND (json_extract(v.event,'$.slot')=? OR a.slot=?) ORDER BY v.seq DESC",
+        )
+        .bind(&slot)
+        .bind(&slot)
+        .fetch_all(&mut *db)
+        .await?;
+        let mut history = Self::default();
+        for row in rows {
+            let id = Digest::parse(row.try_get("id")?)?;
+            if row.try_get::<Option<&str>, _>("slot")? != Some(&slot) {
+                return Ok(None);
+            }
+            let active: bool = row.try_get("active")?;
+            let Some((outcome, receipt)) = Broker::terminal_at(db, id).await? else {
+                if !active || history.unknown.is_some() {
+                    return Ok(None);
+                }
+                history.unknown = Some((id, row.try_get("fence")?));
+                continue;
+            };
+            if active || !Broker::seal_matches(db, id, outcome, receipt).await? {
+                return Ok(None);
+            }
+            if outcome == Terminal::NeverStarted {
+                continue;
+            }
+            let Ok(intent) = recovery::decode(&row, id) else {
+                return Ok(None);
+            };
+            let Operation::Deploy(plan) = intent.operation() else {
+                return Ok(None);
+            };
+            let revision = match outcome {
+                Terminal::Committed | Terminal::AttestedCommitted => &plan.desired,
+                Terminal::RolledBack | Terminal::AttestedRolledBack => &plan.previous,
+                Terminal::NeverStarted => continue,
+            };
+            history.terminal = Some((id, hash(revision)?));
+            break;
+        }
+        Ok(Some(history))
+    }
+}
+
 // Constructed locally. No deserializer or agent ingress.
 #[derive(Clone, serde::Serialize)]
 pub struct ReplacementRequest {
@@ -154,6 +222,7 @@ pub struct ReplacementRequest {
     environment: Inventory,
     repository: Inventory,
     baseline: Digest,
+    history: BaselineHistory,
     pub(super) epoch: u32,
     pub(super) expires: u32,
     policy: String,
@@ -169,6 +238,8 @@ impl Broker {
         if let Some(lost) = Self::loss(&mut tx).await?
             && successor != lost.generation
             && let Some(proof) = Self::revocation(&mut tx, lost).await?
+            && let Some(history) =
+                BaselineHistory::read(&mut tx, &snapshot.service, &snapshot.environment).await?
         {
             let epoch = sqlx::query_scalar("SELECT epoch FROM control")
                 .fetch_one(&mut *tx)
@@ -181,6 +252,7 @@ impl Broker {
                 environment: snapshot.environment.clone(),
                 repository: snapshot.source.repository.clone(),
                 baseline: hash(&snapshot.current)?,
+                history,
                 epoch,
                 expires: self.now().saturating_add(300),
                 policy: self.policy.fingerprint.clone(),
@@ -203,12 +275,12 @@ impl Broker {
 
 impl ReplacementRequest {
     pub fn digest(&self) -> Result<Digest> {
-        Ok(hash(&("attest-revocation-v1", self))?)
+        Ok(hash(&("attest-revocation-v2", self))?)
     }
     pub(super) fn target(&self) -> String {
         format!("{} · {}", self.service.name, &self.successor.hex()[..12])
     }
-    pub(super) fn fields(&self) -> [(&'static str, String); 7] {
+    pub(super) fn fields(&self) -> [(&'static str, String); 9] {
         [
             ("Environment", self.environment.name.clone()),
             ("Lost generation", self.lost.generation.hex()),
@@ -216,6 +288,19 @@ impl ReplacementRequest {
             ("Revocation", self.proof.hex()),
             ("Successor", self.successor.hex()),
             ("Baseline hash", self.baseline.hex()),
+            (
+                "Last established intent",
+                self.history
+                    .terminal
+                    .map_or_else(|| "None".into(), |(id, _)| id.hex()),
+            ),
+            (
+                "Unresolved outcome",
+                self.history.unknown.map_or_else(
+                    || "None".into(),
+                    |(id, fence)| format!("Unknown · {} · fence {fence} · held", id.hex()),
+                ),
+            ),
             (
                 "Recovery",
                 "Starts paused. Prior reservations stay held.".into(),
@@ -244,6 +329,14 @@ impl ReplacementRequest {
         }
         if self.policy != b.policy.fingerprint
             || self.policy != policy
+            || self
+                .history
+                .terminal
+                .is_some_and(|(_, revision)| revision != self.baseline)
+            || BaselineHistory::read(db, &self.service, &self.environment)
+                .await?
+                .as_ref()
+                != Some(&self.history)
             || Broker::loss(db).await? != Some(self.lost)
             || Broker::revocation(db, self.lost).await? != Some(self.proof)
         {
@@ -276,7 +369,7 @@ impl ReplacementRequest {
         if kind == "revocation_attested" {
             event["actor"] = json!("operator");
             event["binding"] = json!({"generation":self.lost.generation,"loss":self.lost.loss,
-                "proof":self.proof,"successor":self.successor,"baseline":self.baseline,
+                "proof":self.proof,"successor":self.successor,"baseline":self.baseline,"history":self.history,
                 "service":hash(&self.service)?,"environment":hash(&self.environment)?,
                 "repository":hash(&self.repository)?,"expires":self.expires});
         }

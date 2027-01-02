@@ -143,3 +143,53 @@ async fn signed_successor_cannot_bridge_missing_local_confirmation() {
     assert_eq!(receipts(&db).await, 0);
     assert_eq!(count(&w.db).await, 2);
 }
+
+#[tokio::test]
+async fn late_duplicate_is_inert() {
+    let (_dir, mut p, db) = setup().await;
+    let mut w = lab(41).await;
+    let first = prepare(&mut p, &db, 1).await.unwrap();
+    let proof = w.channel.submit(&first).await.unwrap();
+    ack(&mut p, &db, &proof).await.unwrap();
+    let cursor = p.position();
+    let mut alarms = vec![];
+    let now = Sample {
+        wall: 3612,
+        tick: 3612,
+    };
+    let result = p.acknowledge(&db, &proof, now, |a| alarms.push(*a)).await;
+    assert_eq!(result, Ok(Credit::Duplicate));
+    assert!(alarms.is_empty());
+    assert!(p.position() == cursor);
+    assert_eq!(
+        p.backlog(now).unwrap(),
+        latchward_synthetic::witness::timing::lag::Backlog::Blocked
+    );
+    assert_eq!(receipts(&db).await, 1);
+    assert_eq!(count(&w.db).await, 1);
+}
+
+#[tokio::test]
+async fn source_retains_signed_equivocation_after_match() {
+    let (_dir, mut p, db) = setup().await;
+    let mut w = lab(41).await;
+    let mut other = lab(41).await;
+    let request = prepare(&mut p, &db, 1).await.unwrap();
+    let proof = w.channel.submit(&request).await.unwrap();
+    ack(&mut p, &db, &proof).await.unwrap();
+    let cursor = p.position();
+    other.clock.store(13, SeqCst);
+    let changed = other.channel.submit(&request).await.unwrap();
+    let error = ack(&mut p, &db, &changed).await.unwrap_err();
+    assert_eq!(
+        error,
+        Fault::Conflict {
+            reported: Digest::of(&changed),
+            retained: Digest::of(&proof)
+        }
+    );
+    assert_eq!(p.checkpoint().err(), Some(error));
+    assert!(p.position() == cursor);
+    assert_eq!(receipts(&db).await, 1);
+    assert_eq!(count(&w.db).await, 1);
+}
