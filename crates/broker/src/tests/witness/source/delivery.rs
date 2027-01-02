@@ -222,3 +222,5 @@ async fn transient_witness_storage_failure_retries() {
     assert_eq!(count(&w.db).await, 1);
     assert_eq!(p.position().tip.sequence, 1);
 }
+
+mod schedule;

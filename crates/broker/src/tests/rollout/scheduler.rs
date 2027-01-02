@@ -2,19 +2,6 @@ use super::*;
 use tokio::sync::Mutex;
 use tokio::time::{Duration, Instant};
 
-// SQLite runs outside the runtime. Prevent Tokio from auto-advancing
-// through a timeout while that thread is completing an operation.
-async fn fixed_clock() -> tokio::sync::oneshot::Sender<()> {
-    let (hold, release) = tokio::sync::oneshot::channel();
-    let (ready, started) = tokio::sync::oneshot::channel();
-    tokio::task::spawn_blocking(move || {
-        let _ = ready.send(());
-        let _ = release.blocking_recv();
-    });
-    started.await.unwrap();
-    hold
-}
-
 #[tokio::test(start_paused = true)]
 async fn restart_scan_recovers_terminal_without_another_start() {
     let _clock = fixed_clock().await;

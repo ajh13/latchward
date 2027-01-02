@@ -7,7 +7,7 @@ use super::{
     EVENT_VERSION, Event, Fault, MAX_EVENT_BYTES,
     batch::{Cursor, Row, Stream, Tip},
     store::Verifier,
-    timing::{Credit, Sample, lag::Lag},
+    timing::{Age, Credit, HEARTBEAT_SECONDS, Sample, lag::Lag},
 };
 use latchward_core::{Digest, hash};
 pub use reopen::SourcePin;
@@ -76,6 +76,19 @@ impl Publisher {
     }
     pub fn tip(&self) -> Tip {
         self.head.tip
+    }
+
+    /// Delay in seconds before the next batch or challenge is due.
+    /// This reports work only. A retry deadline still takes precedence.
+    pub fn delivery_in(&mut self, now: Sample) -> Result<u64, Fault> {
+        self.backlog(now)?;
+        if self.pending.is_some() || self.tip() != self.position().tip {
+            return Ok(0);
+        }
+        Ok(match self.lag.checkpoint_age(now)? {
+            Age::Current(age) => HEARTBEAT_SECONDS.saturating_sub(age),
+            Age::Missing | Age::HeartbeatDue(_) | Age::Stale => 0,
+        })
     }
 
     /// Only trusted fixture decision DML belongs in the callback.

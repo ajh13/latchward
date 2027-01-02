@@ -2,6 +2,7 @@
 pub mod approval;
 mod audit;
 pub use audit::{Terminal, inspect};
+pub mod delivery;
 pub mod deployment;
 mod deployment_control;
 pub mod replacement;

@@ -479,3 +479,41 @@ The [delivery test](../../crates/broker/src/tests/witness/source/delivery.rs)
 injects witness storage failure before commit, extends the queue and
 checks that retransmission still sends the original bytes. Retrying
 delivery conveys no release authority.
+
+## Scheduled delivery
+
+A new commit during an outage must wake a healthy idle worker without
+shortening an outstanding retry delay. In particular, a lost heartbeat
+reply leaves the original challenge pending even after an event commits.
+Replay that request first. Verify the monitor match, drain later commits
+in order and obtain fresh time evidence. Never schedule another send after
+an integrity fault. Keep retries separate from authorization and release.
+
+Even after a new signature, the conservative age estimate can remain
+overdue if both wall clocks stall together. Avoid a tight loop of signed
+heartbeats. Space idle probes by the fallback interval in that case.
+A new event must still wake the worker immediately.
+
+The fixture owner runs [one worker](../../crates/broker/src/delivery.rs)
+with a trusted clock and a pinned delivery handle. The queue wakes it
+only after the publisher commits. A five-second poll covers a missed
+wake. A signed checkpoint ages on the existing conservative clock.
+At 900 seconds the worker requests a heartbeat if no rows are due.
+Only transient source or witness storage failures and transport loss
+permit retries. A retry can confirm custody without refreshing the clock.
+
+[Paused-clock tests](../../crates/broker/src/tests/witness/source/delivery/schedule.rs)
+exercise a 129-event boot backlog, a new commit, idle time at 899 and
+900 seconds, and a lost heartbeat followed by seven new commits. The
+retry delays are 1, 2, 4, 8, 16, 30 and 30 seconds. The monitor confirms
+one original heartbeat and the later batch. A clock regression during
+an idle poll stops further sends and leaves new events queued. Stopping
+and running the same worker retains its deadline and fault state.
+
+The synthetic publisher mutex spans one local exchange. No source
+SQLite writer is held during witness access. Do not put a remote wait
+or local STOP behind this mutex. The worker assumes continuous owner
+state and reports attempts to a local callback. Durable independent
+alerts, monitor recovery after process loss, version negotiation,
+production of events from broker decisions and custody enforcement
+remain open. No release gate changes.
