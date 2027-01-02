@@ -99,6 +99,13 @@ async fn forged_or_stale_receipt_cannot_advance() {
         let first = prepare(&mut p, &db, 1).await.unwrap();
         let prior = w.channel.submit(&first).await.unwrap();
         ack(&mut p, &db, &prior).await.unwrap();
+        // Only the immediately preceding exact receipt is inert. A
+        // receipt two positions back must still latch a chain fault.
+        if failure == Fault::Chain {
+            let middle = prepare(&mut p, &db, 4).await.unwrap();
+            let signed = w.channel.submit(&middle).await.unwrap();
+            assert_eq!(ack(&mut p, &db, &signed).await, Ok(Credit::Fresh));
+        }
         let cursor = p.position();
         let next = prepare(&mut p, &db, 2).await.unwrap();
         let proof = match failure {
@@ -120,7 +127,10 @@ async fn forged_or_stale_receipt_cannot_advance() {
         assert_eq!(ack(&mut p, &db, &proof).await, Err(failure));
         assert_eq!(prepare(&mut p, &db, 3).await, Err(failure));
         assert!(p.position() == cursor);
-        assert_eq!(receipts(&db).await, 1);
+        assert_eq!(
+            receipts(&db).await,
+            if failure == Fault::Chain { 2 } else { 1 }
+        );
     }
 }
 
@@ -192,4 +202,39 @@ async fn source_retains_signed_equivocation_after_match() {
     assert!(p.position() == cursor);
     assert_eq!(receipts(&db).await, 1);
     assert_eq!(count(&w.db).await, 1);
+}
+
+#[tokio::test]
+async fn late_duplicate_is_inert_with_outstanding_request() {
+    for fork in [false, true] {
+        let (_dir, mut p, db) = setup().await;
+        let mut w = lab(41).await;
+        let first = prepare(&mut p, &db, 1).await.unwrap();
+        let proof = w.channel.submit(&first).await.unwrap();
+        ack(&mut p, &db, &proof).await.unwrap();
+        let cursor = p.position();
+        decide(&db, &mut p, &[event()], 12).await.unwrap();
+        let second = prepare(&mut p, &db, 2).await.unwrap();
+        let real = w.channel.submit(&second).await.unwrap();
+        if fork {
+            let mut other = lab(41).await;
+            other.clock.store(13, SeqCst);
+            let changed = other.channel.submit(&first).await.unwrap();
+            let error = Fault::Conflict {
+                reported: Digest::of(&changed),
+                retained: Digest::of(&proof),
+            };
+            assert_eq!(ack(&mut p, &db, &changed).await, Err(error));
+            assert_eq!(ack(&mut p, &db, &real).await, Err(error));
+            assert!(p.position() == cursor);
+            assert_eq!(receipts(&db).await, 1);
+        } else {
+            assert_eq!(ack(&mut p, &db, &proof).await, Ok(Credit::Duplicate));
+            assert!(p.position() == cursor);
+            assert_eq!(receipts(&db).await, 1);
+            assert_eq!(ack(&mut p, &db, &real).await, Ok(Credit::Fresh));
+            assert_eq!(p.position().tip.sequence, 1);
+            assert_eq!(receipts(&db).await, 2);
+        }
+    }
 }

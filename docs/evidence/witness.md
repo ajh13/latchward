@@ -386,8 +386,7 @@ exercise the [commit path](../../crates/synthetic/src/witness/source/receipts.rs
   after ignored inserts and deferred constraint errors. A retry confirms
   custody without supplying a fresh time anchor.
 - `forged_or_stale_receipt_cannot_advance` latches an integrity fault
-  for signature tampering, a previous receipt offered for a different
-  outstanding request or excessive skew.
+  for signature tampering, a receipt two positions old or excessive skew.
 - `signed_successor_cannot_bridge_missing_local_confirmation` rejects
   a valid reply after the local prefix loses a signed checkpoint.
 
@@ -458,8 +457,8 @@ with one provisioned append handle and a separate recording monitor.
 An incident callback reports each failure to the fixture owner.
 Cancellation leaves the coordinator blocked. A source cursor or local
 backlog status alone cannot establish monitored custody. This synchronous
-fixture does not schedule delivery, persist independent notifications,
-repair interrupted monitor history or authorize application access.
+attempt alone cannot schedule delivery, repair interrupted monitor
+history or authorize application access.
 
 ## Transaction and replay boundaries
 
@@ -471,7 +470,7 @@ the original bytes and retain integrity faults.
 
 [Source tests](../../crates/broker/src/tests/witness/source.rs) exercise
 savepoint rollback. [Receipt tests](../../crates/broker/src/tests/witness/source/receipts.rs)
-cover late duplicate delivery with no open request and signed disagreement
+cover late duplicates with and without an open request and signed disagreement
 for the last match. The [monitor](../../crates/broker/src/tests/witness/monitor.rs)
 uses the original predecessor to verify a second signature. The source
 incident and monitor alarm carry the incoming and retained proof digests.
@@ -513,7 +512,67 @@ and running the same worker retains its deadline and fault state.
 The synthetic publisher mutex spans one local exchange. No source
 SQLite writer is held during witness access. Do not put a remote wait
 or local STOP behind this mutex. The worker assumes continuous owner
-state and reports attempts to a local callback. Durable independent
-alerts, monitor recovery after process loss, version negotiation,
-production of events from broker decisions and custody enforcement
-remain open. No release gate changes.
+state and reports attempts to a local callback. See the
+[monitor recovery boundary](#interrupted-monitor-confirmation) below.
+Version negotiation, broker producers and custody enforcement remain
+open. No release gate changes.
+
+## Delivery faults and late replies
+
+An offline send can retry. Invalid signature, chain, scope or clock
+evidence must instead leave a specific durable alarm. If that write
+fails, preserve both causes outside the transport store. Do not grant
+freshness, advance the monitor or turn a failed alarm into a retry.
+An exact copy of the most recent receipt confers no credit and cannot
+consume a newer outstanding request. Older proofs still fail closed.
+
+## Interrupted monitor confirmation
+
+Treat the monitor as independent of both delivery endpoints. Persist a
+bounded outage notice outside all three stores. Recovery is limited to
+one missing confirmation after a successful comparison and a committed
+source receipt. Require the exact separately held source, witness,
+monitor and outage pins, replay all histories and record the gap and
+verified receipt together. No inference from a bare open attempt. No
+integrity alarm is eligible. Restart without a time anchor and block
+until fresh verified catch-up.
+
+Use a single combined health result for future lag enforcement. A local
+cursor caught up while its monitor write failed has no delivery credit.
+Keep a failed independent alert write visible and stop the worker.
+
+A batch ID alone is insufficient to identify a missed confirmation.
+Two valid signatures for the same request can differ in witness time.
+Bind the independently compared receipt digest in the outage record.
+Reject a mix of otherwise valid pins from those two branches.
+
+The [recovery tests](../../crates/broker/src/tests/witness/source/delivery/recovery.rs)
+exercise a failed monitor insert after the source commit, rollback of
+each independent pin, changed monitor guards, a second signed head for
+one request and an existing integrity alarm. The owner supplies the
+original verifier, exclusive stores, latest pins and continuous clock
+run to [resume](../../crates/synthetic/src/witness/delivery/recovery.rs).
+The monitor appends one gap record with the alert commitment and exact
+receipt. A fresh exchange must still anchor time. No effect is retried.
+
+The [alert journal](../../crates/synthetic/src/witness/monitor/alerts.rs)
+uses a separate SQLite file with the suffix `.alerts` beside the
+transport file. One child process reads the alert history with a retained
+pin after the writer handles are dropped. Entries retain a bounded reason,
+last confirmed cursor, source tip, monitor commitment and any missed
+confirmation. A failed alert write blocks progress and must be handled
+out of band. The owner still needs to retain pins outside the stores.
+This fixture cannot prove independent administration, survival of a
+shared disk outage, notification to a human or recovery after owner loss.
+
+[DeliveryQueue::health](../../crates/broker/src/delivery.rs) is the sole
+input for future lag enforcement. It combines worker state, publisher
+age, local prefix validation, monitor replay, alert continuity and a
+witness head comparison. A retry, pending refresh or blocked worker
+cannot report caught up. Publisher backlog alone is diagnostic. Checks
+replay history under the fixture lock and have linear cost. No broker
+access or release decision uses this result yet.
+
+Even if both the witness read and the alarm write fail with the same
+offline code, retain both failures. A failed comparison is never a
+recoverable missing confirmation.

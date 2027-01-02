@@ -1,5 +1,7 @@
 //! Independent, single-writer transport log. No write to the source stream.
+mod recovery;
 mod replay;
+use super::alerts::{self, Journal};
 use super::{Alert, Comparison, Monitor, Verifier};
 use crate::witness::{
     Fault,
@@ -14,7 +16,8 @@ use sqlx::{
 };
 use std::path::Path;
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Head {
     position: u32,
     link: Digest,
@@ -45,6 +48,11 @@ enum Record {
         batch: Digest,
         receipt: Vec<u8>,
     },
+    Recovered {
+        batch: Digest,
+        receipt: Vec<u8>,
+        outage: Digest,
+    },
     Duplicate(Digest),
     Alarm {
         batch: Option<Digest>,
@@ -59,11 +67,15 @@ pub enum Pending {
     Retry(Digest),
 }
 pub struct Recording {
+    pub(in crate::witness) alerts: Journal,
+    pub(in crate::witness) confirmed: Cursor,
+    pub(in crate::witness) gap: Option<(Digest, Digest)>,
     monitor: Monitor,
     pool: SqlitePool,
     head: Head,
     pending: Pending,
     blocked: Option<Alert>,
+    failed_alarm: Option<Alert>,
 }
 
 impl Monitor {
@@ -100,13 +112,19 @@ impl Monitor {
             .execute(&mut *tx)
             .await?;
         let head = Head::genesis(&self.pins)?;
+        let ddl = alerts::schema(&mut tx).await?;
         tx.commit().await?;
+        let alerts = Journal::create(path, &self.pins, ddl).await?;
         Ok(Recording {
+            alerts,
+            confirmed: self.last,
+            gap: None,
             monitor: self,
             pool,
             head,
             pending: Pending::Idle,
             blocked: None,
+            failed_alarm: None,
         })
     }
 }
@@ -117,12 +135,34 @@ impl Recording {
     pub fn head(&self) -> Head {
         self.head
     }
+    pub(in crate::witness) fn failed_alarm(&self) -> Option<Alert> {
+        self.failed_alarm
+    }
     pub fn cursor(&self) -> Result<Cursor, Alert> {
         match self.blocked {
             Some(a) => Err(a),
             None => Ok(self.monitor.last_good()),
         }
     }
+    pub(in crate::witness) async fn check(&mut self) -> Result<(), Alert> {
+        let cursor = self.cursor()?;
+        self.alerts.check().await.map_err(|_| Alert::Invalid)?;
+        let mut tx = self.pool.begin().await.map_err(|_| Alert::Offline)?;
+        let evidence = Evidence::replay(&mut tx, &self.monitor.pins, self.head)
+            .await
+            .map_err(|_| Alert::Invalid)?;
+        if evidence.alarm().is_some()
+            || evidence.last_good() != cursor
+            || evidence.pending() != Pending::Idle
+            || alerts::schema(&mut tx).await.map_err(|_| Alert::Offline)?
+                != self.alerts.pin.monitor_schema
+        {
+            return Err(Alert::Diverged);
+        }
+        tx.commit().await.map_err(|_| Alert::Offline)?;
+        self.monitor.recheck().await.map(|_| ())
+    }
+
     pub async fn attempt(&mut self, request: &[u8]) -> Result<(), Alert> {
         let prior = self.cursor()?;
         if Batch::decode(request, self.monitor.pins.stream(), prior).is_err() {
@@ -181,11 +221,24 @@ impl Recording {
             (Comparison::Duplicate, _) => Record::Duplicate(batch),
             _ => return self.reject(Alert::Invalid).await,
         };
-        self.save(record).await?;
+        if let Err(e) = self.save(record).await {
+            if compared == Comparison::Advanced {
+                self.gap = Some((batch, self.monitor.last_good().checkpoint));
+            }
+            return Err(e);
+        }
+        self.confirmed = self.monitor.last_good();
         self.pending = Pending::Idle;
         Ok(compared)
     }
     async fn reject<T>(&mut self, reason: Alert) -> Result<T, Alert> {
+        self.alarm(reason)
+            .await
+            .inspect_err(|_| self.failed_alarm = Some(reason))?;
+        Err(reason)
+    }
+
+    pub(in crate::witness) async fn alarm(&mut self, reason: Alert) -> Result<(), Alert> {
         let batch = match self.pending {
             Pending::Idle => None,
             Pending::Sending(id) | Pending::Retry(id) => Some(id),
@@ -197,7 +250,7 @@ impl Recording {
         })
         .await?;
         self.blocked = Some(reason);
-        Err(reason)
+        Ok(())
     }
     async fn save(&mut self, record: Record) -> Result<(), Alert> {
         self.blocked = Some(Alert::Offline);
@@ -206,18 +259,26 @@ impl Recording {
         Ok(())
     }
     async fn append(&self, record: Record) -> Result<Head, Fault> {
-        let bytes = canonical(&record).map_err(|_| Fault::Encoding)?;
-        let next = self.head.next(&bytes)?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let next = self.head.write(&mut tx, record).await?;
+        tx.commit().await?;
+        Ok(next)
+    }
+}
+
+impl Head {
+    async fn write(self, db: &mut sqlx::SqliteConnection, record: Record) -> Result<Head, Fault> {
+        let bytes = canonical(&record).map_err(|_| Fault::Encoding)?;
+        let next = self.next(&bytes)?;
         let (count, tail, link): (i64, i64, Option<String>) = sqlx::query_as(
             "SELECT count(*),coalesce(max(position),0),
              (SELECT link FROM transport ORDER BY position DESC LIMIT 1) FROM transport",
         )
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut *db)
         .await?;
-        if count != i64::from(self.head.position)
+        if count != i64::from(self.position)
             || tail != count
-            || (count > 0 && link != Some(self.head.link.hex()))
+            || (count > 0 && link != Some(self.link.hex()))
         {
             return Err(Fault::Chain);
         }
@@ -225,9 +286,8 @@ impl Recording {
             .bind(next.position)
             .bind(bytes)
             .bind(next.link.hex())
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut *db)
             .await?;
-        tx.commit().await?;
         Ok(next)
     }
 }

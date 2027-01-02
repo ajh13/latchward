@@ -23,7 +23,7 @@ async fn send(
             id(challenge),
             link,
             || Sample { wall: 12, tick: 12 },
-            |a| alarms.push(*a),
+            |a| alarms.push(a.clone()),
         )
         .await;
     assert_eq!(
@@ -31,7 +31,7 @@ async fn send(
         result
             .as_ref()
             .err()
-            .copied()
+            .cloned()
             .into_iter()
             .collect::<Vec<_>>()
     );
@@ -148,7 +148,7 @@ async fn delivery_refuses_credit_if_either_local_commit_fails() {
         };
         assert_eq!(
             send(&mut d, &mut p, &db, 1, Link::Online).await,
-            Err(reason)
+            Err(reason.clone())
         );
         let evidence = Evidence::read(&path, &w.verifier, d.head(), |_| {})
             .await
@@ -224,3 +224,101 @@ async fn transient_witness_storage_failure_retries() {
 }
 
 mod schedule;
+
+#[tokio::test]
+async fn integrity_fault_is_never_recorded_as_retryable() {
+    for offline in [true, false] {
+        let (_dir, mut p, db) = setup().await;
+        let w = lab(41).await;
+        let path = w._dir.path().join("history");
+        let mut d = Delivery::new(w.channel, w.monitor.record(&path).await.unwrap());
+        w.clock.store(18, SeqCst);
+        let (link, reason) = if offline {
+            (Link::Offline, Incident::Unavailable)
+        } else {
+            (Link::Online, Incident::Source(Fault::Clock))
+        };
+        assert_eq!(send(&mut d, &mut p, &db, 1, link).await, Err(reason));
+        let pin = d.head();
+        drop(d);
+        let log = Evidence::read(&path, &w.verifier, pin, |_| {})
+            .await
+            .unwrap();
+        assert!(log.last_good() == start() && p.position() == start());
+        if offline {
+            assert!(matches!(log.pending(), Pending::Retry(_)));
+            assert_eq!(log.alarm(), None);
+        } else {
+            assert!(log.alarm().is_some());
+            assert!(!matches!(log.pending(), Pending::Retry(_)));
+            assert_eq!(log.alarm(), Some(Alert::Source(Fault::Clock)));
+        }
+    }
+}
+
+#[tokio::test]
+async fn failed_alarm_keeps_both_faults() {
+    let (_dir, mut p, db) = setup().await;
+    let w = lab(41).await;
+    let path = w._dir.path().join("history");
+    let mut d = Delivery::new(w.channel, w.monitor.record(&path).await.unwrap());
+    let log = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&path))
+        .await
+        .unwrap();
+    sqlx::query("CREATE TRIGGER offline BEFORE INSERT ON transport WHEN NEW.position=2 BEGIN SELECT RAISE(IGNORE); END")
+        .execute(&log).await.unwrap();
+    w.clock.store(18, SeqCst);
+    let error = send(&mut d, &mut p, &db, 1, Link::Online)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        Incident::RecordingFailed {
+            original: Alert::Source(Fault::Clock),
+            monitor: Box::new(Alert::Offline)
+        }
+    );
+    assert!(!error.retryable());
+    assert_eq!(d.head().position(), 1);
+    assert!(p.position() == start());
+    assert_eq!(send(&mut d, &mut p, &db, 2, Link::Online).await, Err(error));
+}
+
+mod recovery;
+
+#[tokio::test]
+async fn monitor_read_and_alarm_write_failures_are_distinct() {
+    let (_dir, mut p, db) = setup().await;
+    let w = lab(41).await;
+    let other = lab(41).await;
+    let path = other._dir.path().join("history");
+    let mut d = Delivery::new(w.channel, other.monitor.record(&path).await.unwrap());
+    sqlx::query("DROP TABLE custody")
+        .execute(&other.db)
+        .await
+        .unwrap();
+    let log = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&path))
+        .await
+        .unwrap();
+    sqlx::query("CREATE TRIGGER offline BEFORE INSERT ON transport WHEN NEW.position=2 BEGIN SELECT RAISE(IGNORE); END")
+        .execute(&log).await.unwrap();
+    let error = send(&mut d, &mut p, &db, 1, Link::Online)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        Incident::RecordingFailed {
+            original: Alert::Offline,
+            monitor: Box::new(Alert::Offline)
+        }
+    );
+    let notices = latchward_synthetic::witness::monitor::alerts::Notice::read(
+        &path,
+        &other.verifier,
+        d.alert_pin(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(notices[0].cause, error);
+    assert!(notices[0].gap.is_none());
+}

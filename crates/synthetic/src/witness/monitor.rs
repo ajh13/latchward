@@ -1,5 +1,6 @@
 //! Owner-held fixture. Only the witness supplies the independent copy.
 //! The worker receives neither this handle nor any checkpoint read API.
+pub mod alerts;
 pub mod history;
 use super::{MAX_EVENT_BYTES, batch::Cursor, store::Verifier};
 use latchward_core::Digest;
@@ -11,6 +12,12 @@ use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Alert {
+    Source(super::Fault),
+    Witness(super::Fault),
+    Unavailable,
+    Challenge,
+    Interrupted,
+    Diverged,
     MissingBroker,
     MissingWitness,
     Offline,
